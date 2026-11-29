@@ -89,6 +89,7 @@ pair_style hybrid/overlay e3gnn d3 9000 1600 damp_bj pbe
 pair_coeff      * * e3gnn {path to serial model} {space separated chemical species}
 pair_coeff      * * d3    {space separated chemical species}
 ```
+`jet/d3` takes the same arguments as `d3`.
 :::
 
 ### Multi-GPU MD

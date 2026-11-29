@@ -196,6 +196,9 @@ if [ "$d3_support" -ne 0 ]; then
 cp $SCRIPT_DIR/pair_d3.cu $lammps_root/src/
 cp $SCRIPT_DIR/pair_d3.h $lammps_root/src/
 cp $SCRIPT_DIR/pair_d3_pars.h $lammps_root/src/
+# pair_style jet/d3: same parameter table (pair_d3_pars.h)
+cp $SCRIPT_DIR/pair_jet_d3.cu $lammps_root/src/
+cp $SCRIPT_DIR/pair_jet_d3.h $lammps_root/src/
 
 # 2. Patch cmake/CMakeLists.txt
 sed -i "s/project(lammps CXX)/project(lammps CXX CUDA)/" $lammps_root/cmake/CMakeLists.txt
@@ -231,7 +234,7 @@ if [ "$enable_oeq" -eq 1 ]; then
     echo
 fi
 if [ "$d3_support" -ne 0 ]; then
-    echo "  - Copied contents of pair_d3 to $lammps_root/src/"
+    echo "  - Copied contents of pair_d3 and pair_jet_d3 to $lammps_root/src/"
     echo "  - Patched CMakeLists.txt: include CUDA"
     echo
 fi
