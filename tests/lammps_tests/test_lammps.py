@@ -66,6 +66,23 @@ def serial_potential_path_flash(tmp_path_factory):
     return pot_path
 
 
+def is_jet_built():
+    try:
+        import jet_mlip
+    except ImportError:
+        return False
+    return jet_mlip._C_PATH is not None
+
+
+@pytest.fixture(scope='module')
+def serial_potential_path_jet(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp('serial_potential_jet')
+    pot_path = str(tmp / 'deployed_serial.pt')
+    # exact radial MLP: comparable with the e3nn reference at the usual tolerance
+    deploy(cp_7net0_path, pot_path, use_jet=True, radial_table=0)
+    return pot_path
+
+
 @pytest.fixture(scope='module')
 def serial_potential_path_oeq(tmp_path_factory):
     tmp = tmp_path_factory.mktemp('serial_potential_oeq')
@@ -363,28 +380,33 @@ def _run_lammps(atoms, pair_style, potential, wd, command, test_name, script_pat
     return lmp_atoms
 
 
-def serial_lammps_run(atoms, potential, wd, test_name, lammps_cmd):
+def serial_lammps_run(
+    atoms, potential, wd, test_name, lammps_cmd, pair_style='e3gnn'
+):
     command = lammps_cmd
     return _run_lammps(
-        atoms, 'e3gnn', potential, wd, command, test_name, lmp_script_path
+        atoms, pair_style, potential, wd, command, test_name, lmp_script_path
     )
 
 
 def parallel_lammps_run(
     atoms, potential, wd, test_name, ncores, lammps_cmd, mpirun_cmd,
-    atomic_stress=False,
+    atomic_stress=False, pair_style='e3gnn/parallel',
 ):
     command = f'{mpirun_cmd} -np {ncores} {lammps_cmd}'
     script = lmp_stress_script_path if atomic_stress else lmp_script_path
     return _run_lammps(
-        atoms, 'e3gnn/parallel', potential, wd, command, test_name, script
+        atoms, pair_style, potential, wd, command, test_name, script
     )
 
 
-def serial_stress_lammps_run(atoms, potential, wd, test_name, lammps_cmd):
+def serial_stress_lammps_run(
+    atoms, potential, wd, test_name, lammps_cmd, pair_style='e3gnn'
+):
     command = lammps_cmd
     return _run_lammps(
-        atoms, 'e3gnn', potential, wd, command, test_name, lmp_stress_script_path
+        atoms, pair_style, potential, wd, command, test_name,
+        lmp_stress_script_path,
     )
 
 
@@ -454,6 +476,87 @@ def test_serial_flash(
     )
     atoms.calc = ref_7net0_calculator
     assert_atoms(atoms, atoms_lammps, atol=1e-5)
+
+
+@pytest.mark.skipif(not is_jet_built(), reason='jet not available')
+@pytest.mark.parametrize(
+    'system',
+    ['bulk', 'surface'],
+)
+def test_serial_jet(
+    system, serial_potential_path_jet, ref_7net0_calculator, lammps_cmd, tmp_path
+):
+    atoms = get_system(system)
+    atoms_lammps = serial_lammps_run(
+        atoms=atoms,
+        potential=serial_potential_path_jet,
+        wd=tmp_path,
+        test_name='serial jet lmp test',
+        lammps_cmd=lammps_cmd,
+        pair_style='jet/e3gnn',
+    )
+    atoms.calc = ref_7net0_calculator
+    assert_atoms(atoms, atoms_lammps, atol=1e-5)
+
+
+@pytest.mark.skipif(not is_jet_built(), reason='jet not available')
+@pytest.mark.parametrize(
+    'system',
+    ['bulk', 'surface'],
+)
+def test_serial_stress_jet(
+    system,
+    serial_potential_path_jet,
+    ref_7net0_stress_calculator,
+    lammps_cmd,
+    tmp_path
+):
+    atoms = get_system(system)
+    atoms_lammps = serial_stress_lammps_run(
+        atoms=atoms,
+        potential=serial_potential_path_jet,
+        wd=tmp_path,
+        test_name='serial jet stress lmp test',
+        lammps_cmd=lammps_cmd,
+        pair_style='jet/e3gnn',
+    )
+    atoms.calc = ref_7net0_stress_calculator
+    assert_atoms(atoms, atoms_lammps, atol=1e-5, check_atomic_stress=True)
+
+
+@pytest.mark.skipif(not is_jet_built(), reason='jet not available')
+@pytest.mark.parametrize('system', ['bulk', 'surface', 'empty_rank'])
+def test_two_ranks_jet(
+    system,
+    serial_potential_path_jet,
+    ref_7net0_stress_calculator,
+    lammps_cmd,
+    mpirun_cmd,
+    tmp_path,
+):
+    """jet/e3gnn on two MPI ranks: the serial model, each rank with its halo"""
+    if system == 'bulk':
+        atoms = get_system('bulk', replicate=(6, 6, 3))
+    else:
+        atoms = get_system('surface', replicate=(4, 4, 1))
+    if system == 'empty_rank':
+        # the slab stays at the bottom of a tall cell: the upper rank owns no atom
+        cell = atoms.get_cell()
+        cell[2, 2] = 60.0
+        atoms.set_cell(cell, scale_atoms=False)
+    atoms_lammps = parallel_lammps_run(
+        atoms=atoms,
+        potential=serial_potential_path_jet,
+        wd=tmp_path,
+        test_name='two ranks jet lmp test',
+        lammps_cmd=lammps_cmd,
+        mpirun_cmd=mpirun_cmd,
+        ncores=2,
+        atomic_stress=True,
+        pair_style='jet/e3gnn',
+    )
+    atoms.calc = ref_7net0_stress_calculator
+    assert_atoms(atoms, atoms_lammps, atol=1e-5, check_atomic_stress=True)
 
 
 @pytest.mark.parametrize(
