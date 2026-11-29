@@ -4,6 +4,7 @@ This document describes available accelerator integrations in SevenNet and their
 
 :::{caution}
 We do not support CuEquivariance and LunaTP for [LAMMPS: Torch](./lammps_torch.md). You must use [LAMMPS: ML-IAP](./lammps_mliap.md) for CuEquivariance and LunaTP.
+JET is available only for [LAMMPS: Torch](./lammps_torch.md).
 :::
 
 [FlashTP](https://openreview.net/forum?id=wiQe95BPaB), [CuEquivariance](https://github.com/NVIDIA/cuEquivariance), and [OpenEquivariance](https://github.com/PASSIONLab/OpenEquivariance) provide acceleration for both SevenNet training and inference.
@@ -162,8 +163,36 @@ See the [ASE](./ase_calculator.md#accelerating-inference) and
 
 For more information, see [LunaEquivariance](https://github.com/HPC-AI-Team/LunaEquivariance).
 
+## [JET](https://github.com/yanselmo-jk/jet-mlips)
+
+JET (`jet_mlip` package) replaces the tensor-product convolution, the linear layers, the self-connection and the gate with CUDA kernels compiled per irreps configuration, and tabulates the radial MLP. It is an inference backend for [LAMMPS: Torch](./lammps_torch.md) only, used through its own pair style `jet/e3gnn`, which also builds the edge list (and single-rank neighbor list) on the GPU. ASE, ML-IAP, TorchSim, and training do not use it.
+
+:::{note}
+`jet_mlip` is a separate package with its own license (CC BY-NC-SA 4.0, non-commercial).
+:::
+
+### Requirements
+- Python >= 3.11
+- PyTorch with CUDA, and the CUDA toolkit (`nvcc`) of the same CUDA version
+- jet_mlip, built from source
+
+### Installation
+```bash
+git clone https://github.com/yanselmo-jk/jet-mlips.git && cd jet-mlips
+JET_CONFIGS=sevenn JET_CUDA_ARCH=90 pip install -e jet_mlip --no-build-isolation
+```
+`JET_CUDA_ARCH` is the compute capability of your GPU without the dot (8.9 -> `89`).
+
+Check your installation:
+```bash
+python -c 'from sevenn.nn.jet_helper import is_jet_available; print(is_jet_available())'
+True
+```
+
+For more information, see [JET-MLIPs](https://github.com/yanselmo-jk/jet-mlips).
+
 ## Usage
-After the installation, you can leverage the accelerator with appropriate flag (`--enable_cueq`), (`--enable_flash`), (`--enable_oeq`), or (`--enable_lunatp`) options
+After the installation, you can leverage the accelerator with appropriate flag (`--enable_cueq`), (`--enable_flash`), (`--enable_oeq`), (`--enable_lunatp`), or (`--enable_jet`) options
 
 - [Training](./cli.md#sevenn-train)
 - [ASE Calculator](./ase_calculator.md)

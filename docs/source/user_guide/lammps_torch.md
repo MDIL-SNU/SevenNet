@@ -16,7 +16,7 @@ Ensure the LAMMPS version is `stable_2Aug2023_update3`. You can easily switch th
 
 ```bash
 git clone https://github.com/lammps/lammps.git lammps_sevenn --branch stable_2Aug2023_update3 --depth=1
-sevenn patch_lammps ./lammps_sevenn {--enable_flash} {--enable_oeq} {--d3}
+sevenn patch_lammps ./lammps_sevenn {--enable_flash} {--enable_oeq} {--jet} {--d3}
 ```
 You can refer to `sevenn/pair_e3gnn/patch_lammps.sh` for details of the patch process.
 
@@ -25,6 +25,8 @@ You can refer to `sevenn/pair_e3gnn/patch_lammps.sh` for details of the patch pr
 (Optional) Add `--enable_flash` option to accelerate SevenNet for LAMMPS using flashTP. You must preinstall [flashTP](accelerator.md#flashtp) before building LAMMPS with flashTP.
 
 (Optional) Add `--enable_oeq` option to accelerate SevenNet for LAMMPS using OpenEquivariance. You must preinstall [OpenEquivariance](accelerator.md#openequivariance) before building LAMMPS with OpenEquivariance.
+
+(Optional) Add `--jet` option to install the `jet/e3gnn` pair style for models deployed with JET. You must preinstall [JET](accelerator.md#jet) before building LAMMPS with JET.
 :::
 
 ### (Optional) Build with GPU-D3 pair style
@@ -91,6 +93,20 @@ pair_coeff      * * d3    {space separated chemical species}
 ```
 :::
 
+### JET
+
+A model deployed with `sevenn get_model --enable_jet` runs with the `jet/e3gnn` pair style (LAMMPS patched with `--jet`):
+```text
+units       metal
+atom_style  atomic
+pair_style  jet/e3gnn
+pair_coeff  * * {path to serial model} {space separated chemical species}
+```
+
+`jet/e3gnn` requires a CUDA GPU (on CPU, use `e3gnn` with a model deployed without JET). It replays the whole step (model, force and virial) as one CUDA graph and builds the edge list on the GPU (and the neighbor list on one rank, unless `neigh_modify exclude` is set). Use `pair_style jet/e3gnn disable_cuda_graph` to run eagerly. It combines with D3 like `e3gnn` (`pair_style hybrid/overlay jet/e3gnn d3 ...`), and on one MPI rank it also accepts models deployed without JET.
+
+`jet/e3gnn` runs on several MPI ranks (`mpirun -np N lmp ...`): each rank evaluates its own atoms plus a halo of `num_conv` hops. This needs a serial model deployed with JET, an orthogonal box, `newton pair on`, and consecutive atom IDs. All ranks use the first visible GPU; use `e3gnn/parallel` for multi-GPU MD.
+
 ### Multi-GPU MD
 
 For multi-GPU MD simulations, the `e3gnn/parallel` pair_style should be used. A minimal input script is provided below:
@@ -114,8 +130,8 @@ CUDA rank, or `pair_style e3gnn/parallel disable_cuda_graph` to run eagerly.
 Replay is enabled by default on one CUDA rank. MPI ghost exchange runs between
 the captured forward and backward calculations.
 
-Both pair styles expose SevenNet per-atom virials through
-`compute stress/atom NULL pair`.
+`e3gnn`, `jet/e3gnn`, and `e3gnn/parallel` all expose SevenNet per-atom virials
+through `compute stress/atom NULL pair`.
 
 The number of message-passing layers corresponds to the number of `*.pt` files in the `./deployed_parallel` directory.
 
