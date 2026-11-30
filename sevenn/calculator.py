@@ -227,7 +227,9 @@ class SevenNetCalculator(Calculator):
         radial_table: bool | None, default=None
             Use Hermite interpolation by default for compatible checkpoints.
         radial_knots: int, default=2048
-            Number of Hermite knots when interpolation is enabled.
+            Number of Hermite knots when interpolation is enabled. With an
+            XPLOR cutoff, raised slightly so that a knot lies on r_on when it
+            is a simple fraction of the range (all pretrained XPLOR models).
         radial_r_min: float, default=0.0
             First Hermite knot in angstroms.
         """

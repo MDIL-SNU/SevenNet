@@ -7,6 +7,7 @@ network and absorbs e3nn normalization and the convolution denominator.
 from __future__ import annotations
 
 import copy
+from fractions import Fraction
 
 import torch
 from torch import nn
@@ -243,6 +244,23 @@ def _cubics(v: torch.Tensor, d: torch.Tensor) -> torch.Tensor:
     return torch.stack([v[:-1], d[:-1], a2, a3], 2)
 
 
+def aligned_knots(emb: nn.Module, num_knots: int, r0: float, r1: float) -> int:
+    """At least num_knots knots, with one on the XPLOR cutoff's r_on.
+
+    w'' jumps at r_on: a cubic across it leaves dw/dr first-order accurate.
+    Only when r_on lies at a simple fraction (denominator <= 64) of [r0, r1],
+    as for every pretrained XPLOR model with r0 = 0; otherwise num_knots.
+    """
+    r_on = getattr(emb.cutoff_function, 'r_on', None)
+    if num_knots < 2 or r_on is None or not r0 < r_on < r1:
+        return num_knots
+    t = (float(r_on) - float(r0)) / (float(r1) - float(r0))
+    q = Fraction(t).limit_denominator(64)
+    if abs(t - q) > 1e-12:
+        return num_knots
+    return num_knots + (1 - num_knots) % q.denominator  # intervals: next multiple
+
+
 def _table(radial, r0: float, r1: float, num_knots: int):
     r = torch.linspace(r0, r1, num_knots, dtype=torch.float64)
     h = (r1 - r0) / (num_knots - 1)
@@ -276,6 +294,7 @@ def tabulate_radial(
         raise ValueError('radial_knots must be at least 2')
     if not 0 <= r_min < cutoff:
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
+    num_knots = aligned_knots(emb, num_knots, r_min, cutoff)
     ref = next(model.parameters())
     emb64 = _copy_cpu_double(emb)
     changed = []

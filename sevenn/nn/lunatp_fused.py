@@ -15,6 +15,7 @@ from typing import Sequence
 
 import torch
 from torch import nn
+from torch.autograd import forward_ad
 
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
@@ -29,6 +30,7 @@ from .radial_table import (
     _cubics,
     _radial_embedding,
     _table,
+    aligned_knots,
 )
 
 # Shorter source segments expose more parallelism on small graphs.
@@ -692,7 +694,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
     table_inv_h: float = 0.0
 
     def _setup(self, emb, knots, r_min, cutoff) -> None:
-        self.knots = int(knots)
+        self.knots = aligned_knots(emb, int(knots), r_min, cutoff)
         ref = self.denominator
         folded = FoldedRadialMLP(
             _copy_cpu_double(self.weight_nn),
@@ -1081,7 +1083,6 @@ class FusedFirstLayer(nn.Module):
         direction = direction / direction.norm()
         other = torch.randn(3, dtype=torch.float64, generator=g)
         other = other / other.norm()
-        eps = 1e-4
         tables, bias = [], None
         for column in columns:
             def radial(rr, direction=direction, column=column):
@@ -1095,12 +1096,10 @@ class FusedFirstLayer(nn.Module):
                     out.append(blk[:, :, m] / yl[m])
                 return torch.cat(out, 1), b
 
-            v, bias = radial(r)
-            # r-derivative: five-point stencil in fp64 (the reference is e3nn)
-            d = (
-                8 * (radial(r + eps)[0] - radial(r - eps)[0])
-                - (radial(r + 2 * eps)[0] - radial(r - 2 * eps)[0])
-            ) / (12 * eps)
+            # value and r-derivative: forward mode, as each edge sees only its r
+            with forward_ad.dual_level():
+                x, bias = radial(forward_ad.make_dual(r, torch.ones_like(r)))
+                v, d = forward_ad.unpack_dual(x)
             # another direction: x = G(r) Y, component by component
             x2, _, y2 = self._reference(column, r[::97], other)
             expect = torch.cat([

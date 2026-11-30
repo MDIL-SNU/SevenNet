@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 import torch
 from ase.build import bulk
@@ -5,7 +7,8 @@ from ase.build import bulk
 import sevenn._keys as KEY
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.calculator import SevenNetCalculator
-from sevenn.nn.radial_table import RadialTable, tabulate_radial
+from sevenn.nn.edge_embedding import PolynomialCutoff, XPLORCutoff
+from sevenn.nn.radial_table import RadialTable, aligned_knots, tabulate_radial
 from sevenn.train.dataload import unlabeled_atoms_to_graph
 from sevenn.util import model_from_checkpoint, pretrained_name_to_path
 
@@ -68,7 +71,8 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
     exact = SevenNetCalculator('7net-0', device=device, radial_table=False)
     tables = [m for m in default.model.modules() if isinstance(m, RadialTable)]
     assert tables
-    assert {(m.coef.shape[0], m.r0) for m in tables} == {(2047, 0.0)}
+    # 2,048 knots, moved to 2,051 so that one lies on r_on = 4.5
+    assert {(m.coef.shape[0], m.r0) for m in tables} == {(2050, 0.0)}
     assert not any(isinstance(m, RadialTable) for m in exact.model.modules())
     atoms = bulk('NaCl', 'rocksalt', a=5.63) * (2, 2, 2)
     atoms.rattle(0.1, seed=1)
@@ -79,3 +83,17 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
         torch.as_tensor(exact.results['forces']),
         rtol=1e-5, atol=2e-5,
     )
+
+
+@pytest.mark.parametrize('r_on, r_min, asked, knots', [
+    (4.5, 0.0, 2048, 2051),  # 7net-0: r_on at 9/10 of [0, 5]
+    (4.5, 0.0, 512, 521),
+    (4.5, 0.5, 2048, 2053),  # 8/9
+    (4.5, 1.0, 100, 105),  # 7/8
+    (4.5, 0.01, 2048, 2048),  # 449/499: left alone
+    (None, 0.0, 2048, 2048),  # polynomial cutoff
+])
+def test_aligned_knots(r_on, r_min, asked, knots):
+    cut = PolynomialCutoff(5.0) if r_on is None else XPLORCutoff(5.0, r_on)
+    emb = SimpleNamespace(cutoff_function=cut)
+    assert aligned_knots(emb, asked, r_min, 5.0) == knots
