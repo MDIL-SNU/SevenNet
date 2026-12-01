@@ -245,20 +245,28 @@ def _cubics(v: torch.Tensor, d: torch.Tensor) -> torch.Tensor:
 
 
 def aligned_knots(emb: nn.Module, num_knots: int, r0: float, r1: float) -> int:
-    """At least num_knots knots, with one on the XPLOR cutoff's r_on.
-
-    w'' jumps at r_on: a cubic across it leaves dw/dr first-order accurate.
-    Only when r_on lies at a simple fraction (denominator <= 64) of [r0, r1],
-    as for every pretrained XPLOR model with r0 = 0; otherwise num_knots.
-    """
+    """Align a uniform grid to the jump in XPLOR's second derivative."""
     r_on = getattr(emb.cutoff_function, 'r_on', None)
     if num_knots < 2 or r_on is None or not r0 < r_on < r1:
         return num_knots
-    t = (float(r_on) - float(r0)) / (float(r1) - float(r0))
-    q = Fraction(t).limit_denominator(64)
-    if abs(t - q) > 1e-12:
+    span, offset = r1 - r0, r_on - r0
+    position = offset / span
+    knot = position * (num_knots - 1)
+    if abs(knot - round(knot)) < 1e-10:
         return num_knots
-    return num_knots + (1 - num_knots) % q.denominator  # intervals: next multiple
+    tenths = round(10 * span)
+    if (
+        tenths > 0
+        and abs(10 * span - tenths) < 1e-10
+        and abs(10 * offset - round(10 * offset)) < 1e-10
+    ):
+        multiple = tenths  # use subdivisions of 0.1 Å
+    else:
+        fraction = Fraction(position).limit_denominator(64)
+        if abs(position - fraction) > 1e-12:
+            return num_knots
+        multiple = fraction.denominator
+    return num_knots + (1 - num_knots) % multiple
 
 
 def _table(radial, r0: float, r1: float, num_knots: int):

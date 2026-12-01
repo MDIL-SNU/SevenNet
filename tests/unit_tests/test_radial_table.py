@@ -85,15 +85,18 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
     )
 
 
-@pytest.mark.parametrize('r_on, r_min, asked, knots', [
-    (4.5, 0.0, 2048, 2051),  # 7net-0: r_on at 9/10 of [0, 5]
-    (4.5, 0.0, 512, 521),
-    (4.5, 0.5, 2048, 2053),  # 8/9
-    (4.5, 1.0, 100, 105),  # 7/8
-    (4.5, 0.01, 2048, 2048),  # 449/499: left alone
-    (None, 0.0, 2048, 2048),  # polynomial cutoff
-])
-def test_aligned_knots(r_on, r_min, asked, knots):
-    cut = PolynomialCutoff(5.0) if r_on is None else XPLORCutoff(5.0, r_on)
+@pytest.mark.parametrize(
+    'cutoff, r_on, r_min, requested, knots',
+    [
+        (5.0, 4.5, 0.0, 2048, 2051),
+        (6.0, 5.5, 0.0, 2048, 2101),
+        (6.0, 5.5, 0.0, 2053, 2053),
+        (5.0, 4.5, 0.25, 2048, 2053),  # 17/19
+        (5.0, 4.5, 0.01, 2048, 2048),
+        (5.0, None, 0.0, 2048, 2048),
+    ],
+)
+def test_aligned_knots(cutoff, r_on, r_min, requested, knots):
+    cut = PolynomialCutoff(cutoff) if r_on is None else XPLORCutoff(cutoff, r_on)
     emb = SimpleNamespace(cutoff_function=cut)
-    assert aligned_knots(emb, asked, r_min, 5.0) == knots
+    assert aligned_knots(emb, requested, r_min, cutoff) == knots
