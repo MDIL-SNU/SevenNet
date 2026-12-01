@@ -250,17 +250,20 @@ def aligned_knots(emb: nn.Module, num_knots: int, r0: float, r1: float) -> int:
     if num_knots < 2 or r_on is None or not r0 < r_on < r1:
         return num_knots
     span, offset = r1 - r0, r_on - r0
+    tenths = round(10 * span)
+    tenth_grid = (
+        tenths > 0
+        and abs(10 * span - tenths) < 1e-10
+        and abs(10 * offset - round(10 * offset)) < 1e-10
+    )
+    if tenth_grid and num_knots == DEFAULT_RADIAL_TABLE_KNOTS:
+        return 40 * tenths + 1  # 40 intervals per 0.1 Å
     position = offset / span
     knot = position * (num_knots - 1)
     if abs(knot - round(knot)) < 1e-10:
         return num_knots
-    tenths = round(10 * span)
-    if (
-        tenths > 0
-        and abs(10 * span - tenths) < 1e-10
-        and abs(10 * offset - round(10 * offset)) < 1e-10
-    ):
-        multiple = tenths  # use subdivisions of 0.1 Å
+    if tenth_grid:
+        multiple = tenths
     else:
         fraction = Fraction(position).limit_denominator(64)
         if abs(position - fraction) > 1e-12:

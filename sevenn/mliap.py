@@ -274,7 +274,7 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
                 model, knots, r_min,
                 kernel=self.device.type == 'cuda', exclude=names,
             )
-            print(f'[INFO] radial table: at least {knots} knots from {r_min} A',
+            print(f'[INFO] radial table: requested {knots} knots from {r_min} A',
                   flush=True)
         if ghost_exchange:
             for name, module in model._modules.items():

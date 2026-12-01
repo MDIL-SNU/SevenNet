@@ -71,8 +71,9 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
     exact = SevenNetCalculator('7net-0', device=device, radial_table=False)
     tables = [m for m in default.model.modules() if isinstance(m, RadialTable)]
     assert tables
-    # 2,048 knots, moved to 2,051 so that one lies on r_on = 4.5
-    assert {(m.coef.shape[0], m.r0) for m in tables} == {(2050, 0.0)}
+    assert {(m.coef.shape[0], m.r0, m.inv_h) for m in tables} == {
+        (2000, 0.0, 400.0),
+    }
     assert not any(isinstance(m, RadialTable) for m in exact.model.modules())
     atoms = bulk('NaCl', 'rocksalt', a=5.63) * (2, 2, 2)
     atoms.rattle(0.1, seed=1)
@@ -88,8 +89,10 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
 @pytest.mark.parametrize(
     'cutoff, r_on, r_min, requested, knots',
     [
-        (5.0, 4.5, 0.0, 2048, 2051),
-        (6.0, 5.5, 0.0, 2048, 2101),
+        (4.5, 4.0, 0.0, 2048, 1801),
+        (5.0, 4.5, 0.0, 2048, 2001),
+        (5.5, 5.0, 0.0, 2048, 2201),
+        (6.0, 5.5, 0.0, 2048, 2401),
         (6.0, 5.5, 0.0, 2053, 2053),
         (5.0, 4.5, 0.25, 2048, 2053),  # 17/19
         (5.0, 4.5, 0.01, 2048, 2048),
