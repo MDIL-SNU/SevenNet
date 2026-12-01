@@ -1,5 +1,3 @@
-from types import SimpleNamespace
-
 import pytest
 import torch
 from ase.build import bulk
@@ -7,8 +5,7 @@ from ase.build import bulk
 import sevenn._keys as KEY
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.calculator import SevenNetCalculator
-from sevenn.nn.edge_embedding import PolynomialCutoff, XPLORCutoff
-from sevenn.nn.radial_table import RadialTable, aligned_knots, tabulate_radial
+from sevenn.nn.radial_table import RadialTable, _table, tabulate_radial
 from sevenn.train.dataload import unlabeled_atoms_to_graph
 from sevenn.util import model_from_checkpoint, pretrained_name_to_path
 
@@ -72,7 +69,7 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
     tables = [m for m in default.model.modules() if isinstance(m, RadialTable)]
     assert tables
     assert {(m.coef.shape[0], m.r0, m.inv_h) for m in tables} == {
-        (2000, 0.0, 400.0),
+        (2500, 0.0, 500.0),
     }
     assert not any(isinstance(m, RadialTable) for m in exact.model.modules())
     atoms = bulk('NaCl', 'rocksalt', a=5.63) * (2, 2, 2)
@@ -87,19 +84,16 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
 
 
 @pytest.mark.parametrize(
-    'cutoff, r_on, r_min, requested, knots',
+    'cutoff, r_on, requested, knots',
     [
-        (4.5, 4.0, 0.0, 2048, 1801),
-        (5.0, 4.5, 0.0, 2048, 2001),
-        (5.5, 5.0, 0.0, 2048, 2201),
-        (6.0, 5.5, 0.0, 2048, 2401),
-        (6.0, 5.5, 0.0, 2053, 2053),
-        (5.0, 4.5, 0.25, 2048, 2053),  # 17/19
-        (5.0, 4.5, 0.01, 2048, 2048),
-        (5.0, None, 0.0, 2048, 2048),
+        (4.5, 4.0, 2048, 2251),
+        (6.0, 5.5, 2048, 3001),
+        (6.0, 5.5, 512, 512),
+        (5.0, None, 2048, 2048),
     ],
 )
-def test_aligned_knots(cutoff, r_on, r_min, requested, knots):
-    cut = PolynomialCutoff(cutoff) if r_on is None else XPLORCutoff(cutoff, r_on)
-    emb = SimpleNamespace(cutoff_function=cut)
-    assert aligned_knots(emb, requested, r_min, cutoff) == knots
+def test_xplor_table_spacing(cutoff, r_on, requested, knots):
+    coef, step = _table(lambda r: r[:, None], 0.0, cutoff, requested, r_on=r_on)
+    assert coef.shape[0] + 1 == knots
+    if requested != knots:
+        assert step == pytest.approx(0.002)

@@ -30,7 +30,6 @@ from .radial_table import (
     _cubics,
     _radial_embedding,
     _table,
-    aligned_knots,
 )
 
 # Shorter source segments expose more parallelism on small graphs.
@@ -694,7 +693,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
     table_inv_h: float = 0.0
 
     def _setup(self, emb, knots, r_min, cutoff) -> None:
-        self.knots = aligned_knots(emb, int(knots), r_min, cutoff)
+        self.knots = int(knots)
         ref = self.denominator
         folded = FoldedRadialMLP(
             _copy_cpu_double(self.weight_nn),
@@ -711,6 +710,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         self.weight_nn = nn.Identity()
         if self.knots:
             table, h = weight_table(self, emb, r_min, cutoff, self.knots)
+            self.knots = table.shape[0] + 1
             self.table_r0, self.table_inv_h = float(r_min), 1.0 / h
             self.register_buffer(
                 'rad_table',
@@ -840,7 +840,8 @@ def weight_table(conv, emb, r_min: float, cutoff: float, knots: int):
     def radial(r):
         return conv._folded64(_radial_embedding(emb64, r))
 
-    return _table(radial, r_min, cutoff, knots)
+    r_on = getattr(emb64.cutoff_function, 'r_on', None)
+    return _table(radial, r_min, cutoff, knots, r_on=r_on)
 
 
 _FIRST_SOURCE = r"""

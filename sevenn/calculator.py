@@ -227,8 +227,8 @@ class SevenNetCalculator(Calculator):
         radial_table: bool | None, default=None
             Use Hermite interpolation by default for compatible checkpoints.
         radial_knots: int, default=2048
-            Target number of Hermite knots. The default uses 0.0025 Å spacing
-            when the XPLOR cutoff aligns with a 0.1 Å grid.
+            Target number of Hermite knots. For XPLOR cutoffs on a 0.1 Å grid,
+            the default uses 0.002 Å spacing.
         radial_r_min: float, default=0.0
             First Hermite knot in angstroms.
         """
