@@ -154,8 +154,7 @@ them.
 The fused LunaTP kernels combine tensor products with radial weight lookup
 and force backpropagation. They can use exact radial MLP weights or cubic
 Hermite interpolation. Interpolation also works as a separate radial operation.
-For pretrained XPLOR models, the default spacing is 0.002 Å from 0 Å
-to the cutoff, with a knot on `r_on`. Other cutoffs target 2048 knots by default.
+The default grid starts at 0 Å and uses 0.002 Å spacing.
 With a positive first knot, shorter distances use cubic extrapolation.
 
 See the [ASE](./ase_calculator.md#accelerating-inference) and

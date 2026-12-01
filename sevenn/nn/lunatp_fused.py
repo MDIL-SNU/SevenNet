@@ -693,7 +693,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
     table_inv_h: float = 0.0
 
     def _setup(self, emb, knots, r_min, cutoff) -> None:
-        self.knots = int(knots)
+        self.knots = 0
         ref = self.denominator
         folded = FoldedRadialMLP(
             _copy_cpu_double(self.weight_nn),
@@ -708,8 +708,8 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         self._folded64 = folded  # CPU FP64 weights for fitting the radial table
         object.__setattr__(self, '_emb', emb)  # not a submodule of this one
         self.weight_nn = nn.Identity()
-        if self.knots:
-            table, h = weight_table(self, emb, r_min, cutoff, self.knots)
+        if knots != 0:
+            table, h = weight_table(self, emb, r_min, cutoff, knots)
             self.knots = table.shape[0] + 1
             self.table_r0, self.table_inv_h = float(r_min), 1.0 / h
             self.register_buffer(
@@ -833,15 +833,14 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         return data
 
 
-def weight_table(conv, emb, r_min: float, cutoff: float, knots: int):
+def weight_table(conv, emb, r_min: float, cutoff: float, knots: int | None):
     """Build FP64 Hermite coefficients for the folded radial MLP."""
     emb64 = _copy_cpu_double(emb)
 
     def radial(r):
         return conv._folded64(_radial_embedding(emb64, r))
 
-    r_on = getattr(emb64.cutoff_function, 'r_on', None)
-    return _table(radial, r_min, cutoff, knots, r_on=r_on)
+    return _table(radial, r_min, cutoff, knots)
 
 
 _FIRST_SOURCE = r"""
@@ -1191,21 +1190,23 @@ def collapse_first_layer(
 
 
 def fuse_radial_conv(
-    model: nn.Module, knots: int = 0, r_min: float = DEFAULT_RADIAL_TABLE_R_MIN
+    model: nn.Module,
+    knots: int | None = 0,
+    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
 ) -> list[str]:
     """
     In place: every LunaTP convolution of a serial model whose radial MLP is
     an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
     LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
-    With positive knots, interpolate weights from the table on [r_min, cutoff].
+    With None, use the default spacing. A positive count sets the number of knots.
     With zero knots, evaluate weights for each distinct distance.
     """
     from e3nn.nn import FullyConnectedNet
 
-    if knots < 0 or knots == 1:
+    if knots is not None and (knots < 0 or knots == 1):
         raise ValueError('fused_knots must be 0 or at least 2')
     cutoff = float(model.cutoff)
-    if knots and not 0 <= r_min < cutoff:
+    if knots != 0 and not 0 <= r_min < cutoff:
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
     emb = model._modules['edge_embedding']
     if getattr(emb, 'distance_transform', None) is not None:
@@ -1247,7 +1248,7 @@ def prepare_fused_inference(
             model._lunatp_precompile_config = config
         if modal is not None and model.modal_map:
             names += fold_modal(model, modal)
-        if knots and first:
+        if knots != 0 and first:
             reference = build_reference()
             reference.delete_module_by_key('force_output')
             names += collapse_first_layer(model, reference, modal)

@@ -84,16 +84,16 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
 
 
 @pytest.mark.parametrize(
-    'cutoff, r_on, requested, knots',
+    'cutoff, requested, knots, spacing',
     [
-        (4.5, 4.0, 2048, 2251),
-        (6.0, 5.5, 2048, 3001),
-        (6.0, 5.5, 512, 512),
-        (5.0, None, 2048, 2048),
+        (4.5, None, 2251, 0.002),
+        (6.0, None, 3001, 0.002),
+        (5.501, None, 2752, 0.002),
+        (6.0, 512, 512, 6.0 / 511),
+        (6.0, 2048, 2048, 6.0 / 2047),
     ],
 )
-def test_xplor_table_spacing(cutoff, r_on, requested, knots):
-    coef, step = _table(lambda r: r[:, None], 0.0, cutoff, requested, r_on=r_on)
+def test_radial_table_spacing(cutoff, requested, knots, spacing):
+    coef, step = _table(lambda r: r[:, None], 0.0, cutoff, requested)
     assert coef.shape[0] + 1 == knots
-    if requested != knots:
-        assert step == pytest.approx(0.002)
+    assert step == pytest.approx(spacing)

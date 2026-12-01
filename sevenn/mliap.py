@@ -18,11 +18,7 @@ except ModuleNotFoundError:
     )
 
 import sevenn._keys as KEY
-from sevenn._const import (
-    DEFAULT_RADIAL_TABLE_KNOTS,
-    DEFAULT_RADIAL_TABLE_R_MIN,
-    AtomGraphDataType,
-)
+from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
 from sevenn.nn._ghost_exchange import MLIAPGhostExchangeModule
 from sevenn.nn.radial_table import supports_radial_table, tabulate_radial
 from sevenn.util import load_checkpoint, pretrained_name_to_path
@@ -151,8 +147,6 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         self.use_radial_table = kwargs.get('use_radial_table')
         self.use_fused = kwargs.get('use_fused')
         self.radial_knots = kwargs.get('radial_knots')
-        if self.radial_knots is None:
-            self.radial_knots = DEFAULT_RADIAL_TABLE_KNOTS
         self.radial_r_min = kwargs.get('radial_r_min')
         if self.radial_r_min is None:
             self.radial_r_min = DEFAULT_RADIAL_TABLE_R_MIN
@@ -230,23 +224,22 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         model.to(self.device)
         model.eval().requires_grad_(False)
         radial_table = getattr(self, 'use_radial_table', False)
-        knots = getattr(self, 'radial_knots', None)
         r_min = getattr(self, 'radial_r_min', DEFAULT_RADIAL_TABLE_R_MIN)
-        if knots is None:  # ML-IAP potentials saved before the options split
-            knots = int(
-                os.getenv(
-                    'SEVENN_MLIAP_FUSED_KNOTS',
-                    getattr(self, 'fused_knots', DEFAULT_RADIAL_TABLE_KNOTS),
-                )
+        if hasattr(self, 'radial_knots'):
+            knots = self.radial_knots
+        else:  # Older ML-IAP potentials.
+            legacy_knots = os.getenv(
+                'SEVENN_MLIAP_FUSED_KNOTS', getattr(self, 'fused_knots', None)
             )
+            knots = None if legacy_knots is None else int(legacy_knots)
             r_min = float(getattr(self, 'fused_r_min', DEFAULT_RADIAL_TABLE_R_MIN))
-            radial_table = radial_table or bool(fused and knots)
-            knots = knots or DEFAULT_RADIAL_TABLE_KNOTS
+            radial_table = radial_table or (fused and knots != 0)
+            knots = knots or None
         radial_table = _runtime_flag(
             radial_table, 'SEVENN_MLIAP_RADIAL_TABLE',
             default=supports_radial_table(model),
         )
-        if radial_table and knots < 2:
+        if radial_table and knots is not None and knots < 2:
             raise ValueError('radial_knots must be at least 2')
         names = []
         first_layer = None
@@ -274,8 +267,8 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
                 model, knots, r_min,
                 kernel=self.device.type == 'cuda', exclude=names,
             )
-            print(f'[INFO] radial table: requested {knots} knots from {r_min} A',
-                  flush=True)
+            grid = '0.002 A spacing' if knots is None else f'{knots} knots'
+            print(f'[INFO] radial table: {grid} from {r_min} A', flush=True)
         if ghost_exchange:
             for name, module in model._modules.items():
                 if first_layer is not None and module is first_layer:

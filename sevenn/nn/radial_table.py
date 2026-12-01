@@ -7,12 +7,13 @@ network and absorbs e3nn normalization and the convolution denominator.
 from __future__ import annotations
 
 import copy
+from math import ceil
 
 import torch
 from torch import nn
 
 import sevenn._keys as KEY
-from sevenn._const import DEFAULT_RADIAL_TABLE_KNOTS, DEFAULT_RADIAL_TABLE_R_MIN
+from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 from sevenn.nn.edge_embedding import BesselBasis
 
 
@@ -243,31 +244,21 @@ def _cubics(v: torch.Tensor, d: torch.Tensor) -> torch.Tensor:
     return torch.stack([v[:-1], d[:-1], a2, a3], 2)
 
 
-def _table(radial, r0: float, r1: float, num_knots: int, *, r_on=None):
-    if (
-        num_knots == DEFAULT_RADIAL_TABLE_KNOTS
-        and r_on is not None
-        and r0 < r_on < r1
-    ):
-        step = 0.1 / 50  # Assumes cutoff and r_on are on a 0.1 Å grid.
-        intervals = (r1 - r0) / step
-        onset = (r_on - r0) / step
-        rounded_intervals = round(intervals)
-        if (
-            rounded_intervals > 0
-            and abs(intervals - rounded_intervals) < 1e-8
-            and abs(onset - round(onset)) < 1e-8
-        ):
-            num_knots = rounded_intervals + 1
-    r = torch.linspace(r0, r1, num_knots, dtype=torch.float64)
-    h = (r1 - r0) / (num_knots - 1)
+def _table(radial, r0: float, r1: float, num_knots: int | None):
+    if num_knots is None:
+        h = 0.1 / 50  # Assumes cutoffs are in 0.1 Å increments.
+        intervals = max(1, ceil(round((r1 - r0) / h, 9)))
+        r = r0 + h * torch.arange(intervals + 1, dtype=torch.float64)
+    else:
+        h = (r1 - r0) / (num_knots - 1)
+        r = torch.linspace(r0, r1, num_knots, dtype=torch.float64)
     v, d = torch.autograd.functional.jvp(radial, r, torch.ones_like(r))
     return _cubics(v, d * h), h
 
 
 def tabulate_radial(
     model: nn.Module,
-    num_knots: int = DEFAULT_RADIAL_TABLE_KNOTS,
+    num_knots: int | None = None,
     r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
     kernel: bool = False,
     *,
@@ -287,13 +278,12 @@ def tabulate_radial(
     if getattr(emb, 'distance_transform', None) is not None:
         raise ValueError('radial input is not a function of r only')
     cutoff = float(model.cutoff)
-    if num_knots < 2:
+    if num_knots is not None and num_knots < 2:
         raise ValueError('radial_knots must be at least 2')
     if not 0 <= r_min < cutoff:
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
     ref = next(model.parameters())
     emb64 = _copy_cpu_double(emb)
-    r_on = getattr(emb64.cutoff_function, 'r_on', None)
     changed = []
     for name, conv in convs:
         if conv.key_weight_input != KEY.EDGE_EMBEDDING:
@@ -307,7 +297,7 @@ def tabulate_radial(
         def radial(r, mlp64=mlp64, scale=scale):
             return scale * mlp64(_radial_embedding(emb64, r))
 
-        coef, h = _table(radial, r_min, cutoff, num_knots, r_on=r_on)
+        coef, h = _table(radial, r_min, cutoff, num_knots)
         coef = coef.transpose(1, 2).to(device=ref.device, dtype=ref.dtype)
         conv.weight_nn = RadialTable(coef.contiguous(), r_min, h, kernel)
         conv.key_weight_input = KEY.EDGE_LENGTH
