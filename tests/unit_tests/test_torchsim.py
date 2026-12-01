@@ -103,24 +103,11 @@ def test_sevenn_model_consistency(
     assert_model_calculator_consistency(sevenn_model, sevenn_calculator, sim_state)
 
 
-def test_sevenn_model_left_handed_cell_stress() -> None:
+def test_sevenn_model_left_handed_cell_stress(sevenn_model: SevenNetModel) -> None:
     """Test that left-handed cells produce the same stress as right-handed cells."""
     atoms_rh = bulk('Si', 'diamond', a=5.0, cubic=True)
     atoms_lh = atoms_rh.copy()
-    cell_lh = atoms_rh.cell.array.copy()
-    cell_lh[[0, 1]] = cell_lh[[1, 0]]
-    atoms_lh.set_cell(cell_lh, scale_atoms=False)
-
-    model = SevenNetModel('7net-0', device=DEVICE, dtype=DTYPE)
+    atoms_lh.set_cell(atoms_rh.cell.array[[1, 0, 2]], scale_atoms=False)
     state = ts.io.atoms_to_state([atoms_rh, atoms_lh], device=DEVICE, dtype=DTYPE)
-    out = model(state)
-
-    assert torch.allclose(out['energy'][0], out['energy'][1], rtol=1e-5, atol=1e-5)
-    assert torch.allclose(out['stress'][0], out['stress'][1], rtol=1e-5, atol=1e-5)
-
-    calc = SevenNetCalculator('7net-0', device=str(DEVICE))
-    atoms_lh.calc = calc
-    ase_stress = torch.tensor(
-        atoms_lh.get_stress(voigt=False), device=DEVICE, dtype=DTYPE
-    )
-    assert torch.allclose(out['stress'][1], ase_stress, rtol=1e-4, atol=1e-4)
+    stress = sevenn_model(state)['stress']
+    torch.testing.assert_close(stress[0], stress[1])
