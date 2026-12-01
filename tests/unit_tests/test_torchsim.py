@@ -6,8 +6,10 @@ It uses the factory function pattern from torchsim's test infrastructure.
 
 import pytest
 import torch
+from ase.build import bulk
 
 try:
+    import torch_sim as ts
     from torch_sim.models.interface import validate_model_outputs
     from torch_sim.testing import (
         SIMSTATE_BULK_GENERATORS,
@@ -99,3 +101,13 @@ def test_sevenn_model_consistency(
     NOTE: sevenn is broken for the benzene simstate is ase comparison."""
     sim_state = SIMSTATE_BULK_GENERATORS[sim_state_name](DEVICE, DTYPE)
     assert_model_calculator_consistency(sevenn_model, sevenn_calculator, sim_state)
+
+
+def test_sevenn_model_left_handed_cell_stress(sevenn_model: SevenNetModel) -> None:
+    """Test that left-handed cells produce the same stress as right-handed cells."""
+    atoms_rh = bulk('Si', 'diamond', a=5.0, cubic=True)
+    atoms_lh = atoms_rh.copy()
+    atoms_lh.set_cell(atoms_rh.cell.array[[1, 0, 2]], scale_atoms=False)
+    state = ts.io.atoms_to_state([atoms_rh, atoms_lh], device=DEVICE, dtype=DTYPE)
+    stress = sevenn_model(state)['stress']
+    torch.testing.assert_close(stress[0], stress[1])

@@ -246,7 +246,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
             edge_idx = edge_idx_sys_global - sys_start
             shifts = torch.mm(unit_shifts_sys, row_vector_cell)
             edge_vec = pos[edge_idx[1]] - pos[edge_idx[0]] + shifts
-            vol = torch.det(row_vector_cell)
+            vol = torch.det(row_vector_cell).abs()
 
             data = {
                 key.NODE_FEATURE: atomic_nums,
