@@ -5,7 +5,7 @@ from ase.build import bulk
 import sevenn._keys as KEY
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.calculator import SevenNetCalculator
-from sevenn.nn.radial_table import RadialTable, tabulate_radial
+from sevenn.nn.radial_table import RadialTable, _table, tabulate_radial
 from sevenn.train.dataload import unlabeled_atoms_to_graph
 from sevenn.util import model_from_checkpoint, pretrained_name_to_path
 
@@ -68,7 +68,9 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
     exact = SevenNetCalculator('7net-0', device=device, radial_table=False)
     tables = [m for m in default.model.modules() if isinstance(m, RadialTable)]
     assert tables
-    assert {(m.coef.shape[0], m.r0) for m in tables} == {(2047, 0.0)}
+    assert {(m.coef.shape[0], m.r0, m.inv_h) for m in tables} == {
+        (2500, 0.0, 500.0),
+    }
     assert not any(isinstance(m, RadialTable) for m in exact.model.modules())
     atoms = bulk('NaCl', 'rocksalt', a=5.63) * (2, 2, 2)
     atoms.rattle(0.1, seed=1)
@@ -79,3 +81,19 @@ def test_ase_defaults_to_radial_table_without_tp_acceleration(device):
         torch.as_tensor(exact.results['forces']),
         rtol=1e-5, atol=2e-5,
     )
+
+
+@pytest.mark.parametrize(
+    'cutoff, requested, knots, spacing',
+    [
+        (4.5, None, 2251, 0.002),
+        (6.0, None, 3001, 0.002),
+        (5.501, None, 2752, 0.002),
+        (6.0, 512, 512, 6.0 / 511),
+        (6.0, 2048, 2048, 6.0 / 2047),
+    ],
+)
+def test_radial_table_spacing(cutoff, requested, knots, spacing):
+    coef, step = _table(lambda r: r[:, None], 0.0, cutoff, requested)
+    assert coef.shape[0] + 1 == knots
+    assert step == pytest.approx(spacing)

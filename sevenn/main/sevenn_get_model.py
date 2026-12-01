@@ -3,7 +3,7 @@ import os
 
 import torch
 
-from sevenn._const import DEFAULT_RADIAL_TABLE_KNOTS, DEFAULT_RADIAL_TABLE_R_MIN
+from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 
 description_get_model = (
     'deploy LAMMPS model from the checkpoint'
@@ -90,7 +90,7 @@ def add_args(parser):
         ag.set_defaults(**{name: None})
     ag.add_argument(
         '--radial_knots', type=int,
-        help=f'Number of Hermite knots (default: {DEFAULT_RADIAL_TABLE_KNOTS}).',
+        help='Set the number of Hermite knots (default: 0.002 Å spacing).',
     )
     ag.add_argument(
         '--radial_r_min', type=float,

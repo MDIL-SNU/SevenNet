@@ -15,6 +15,7 @@ from typing import Sequence
 
 import torch
 from torch import nn
+from torch.autograd import forward_ad
 
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
@@ -692,7 +693,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
     table_inv_h: float = 0.0
 
     def _setup(self, emb, knots, r_min, cutoff) -> None:
-        self.knots = int(knots)
+        self.knots = 0
         ref = self.denominator
         folded = FoldedRadialMLP(
             _copy_cpu_double(self.weight_nn),
@@ -707,8 +708,9 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         self._folded64 = folded  # CPU FP64 weights for fitting the radial table
         object.__setattr__(self, '_emb', emb)  # not a submodule of this one
         self.weight_nn = nn.Identity()
-        if self.knots:
-            table, h = weight_table(self, emb, r_min, cutoff, self.knots)
+        if knots != 0:
+            table, h = weight_table(self, emb, r_min, cutoff, knots)
+            self.knots = table.shape[0] + 1
             self.table_r0, self.table_inv_h = float(r_min), 1.0 / h
             self.register_buffer(
                 'rad_table',
@@ -831,7 +833,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         return data
 
 
-def weight_table(conv, emb, r_min: float, cutoff: float, knots: int):
+def weight_table(conv, emb, r_min: float, cutoff: float, knots: int | None):
     """Build FP64 Hermite coefficients for the folded radial MLP."""
     emb64 = _copy_cpu_double(emb)
 
@@ -1081,7 +1083,6 @@ class FusedFirstLayer(nn.Module):
         direction = direction / direction.norm()
         other = torch.randn(3, dtype=torch.float64, generator=g)
         other = other / other.norm()
-        eps = 1e-4
         tables, bias = [], None
         for column in columns:
             def radial(rr, direction=direction, column=column):
@@ -1095,12 +1096,10 @@ class FusedFirstLayer(nn.Module):
                     out.append(blk[:, :, m] / yl[m])
                 return torch.cat(out, 1), b
 
-            v, bias = radial(r)
-            # r-derivative: five-point stencil in fp64 (the reference is e3nn)
-            d = (
-                8 * (radial(r + eps)[0] - radial(r - eps)[0])
-                - (radial(r + 2 * eps)[0] - radial(r - 2 * eps)[0])
-            ) / (12 * eps)
+            # value and r-derivative: forward mode, as each edge sees only its r
+            with forward_ad.dual_level():
+                x, bias = radial(forward_ad.make_dual(r, torch.ones_like(r)))
+                v, d = forward_ad.unpack_dual(x)
             # another direction: x = G(r) Y, component by component
             x2, _, y2 = self._reference(column, r[::97], other)
             expect = torch.cat([
@@ -1191,21 +1190,23 @@ def collapse_first_layer(
 
 
 def fuse_radial_conv(
-    model: nn.Module, knots: int = 0, r_min: float = DEFAULT_RADIAL_TABLE_R_MIN
+    model: nn.Module,
+    knots: int | None = 0,
+    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
 ) -> list[str]:
     """
     In place: every LunaTP convolution of a serial model whose radial MLP is
     an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
     LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
-    With positive knots, interpolate weights from the table on [r_min, cutoff].
+    With None, use the default spacing. A positive count sets the number of knots.
     With zero knots, evaluate weights for each distinct distance.
     """
     from e3nn.nn import FullyConnectedNet
 
-    if knots < 0 or knots == 1:
+    if knots is not None and (knots < 0 or knots == 1):
         raise ValueError('fused_knots must be 0 or at least 2')
     cutoff = float(model.cutoff)
-    if knots and not 0 <= r_min < cutoff:
+    if knots != 0 and not 0 <= r_min < cutoff:
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
     emb = model._modules['edge_embedding']
     if getattr(emb, 'distance_transform', None) is not None:
@@ -1247,7 +1248,7 @@ def prepare_fused_inference(
             model._lunatp_precompile_config = config
         if modal is not None and model.modal_map:
             names += fold_modal(model, modal)
-        if knots and first:
+        if knots != 0 and first:
             reference = build_reference()
             reference.delete_module_by_key('force_output')
             names += collapse_first_layer(model, reference, modal)

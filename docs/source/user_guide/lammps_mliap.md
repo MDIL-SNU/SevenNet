@@ -146,7 +146,7 @@ can be set independently. FlashTP and multi-rank runs use eager execution.
 | `--disable_ghost_folding` | Preserve ghost rows and the LAMMPS feature exchanges |
 | `--disable_fused` | Use the standard TP kernels |
 | `--disable_radial_table` | Evaluate the original radial MLP |
-| `--radial_knots` | Set the number of Hermite knots (2048 by default) |
+| `--radial_knots` | Set the number of Hermite knots (default grid spacing is 0.002 Å) |
 | `--radial_r_min` | Set the first knot in Å (0 by default) |
 
 Existing deployed potentials keep their

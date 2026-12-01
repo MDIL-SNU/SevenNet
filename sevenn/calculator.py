@@ -15,7 +15,7 @@ from ase.calculators.mixing import SumCalculator
 
 import sevenn._keys as KEY
 import sevenn.util as util
-from sevenn._const import DEFAULT_RADIAL_TABLE_KNOTS, DEFAULT_RADIAL_TABLE_R_MIN
+from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.nn.sequential import AtomGraphSequential
 from sevenn.train.dataload import unlabeled_atoms_to_graph
@@ -186,7 +186,7 @@ class SevenNetCalculator(Calculator):
         fused: Optional[bool] = None,
         cuda_graph: Optional[bool] = None,
         radial_table: Optional[bool] = None,
-        radial_knots: int = DEFAULT_RADIAL_TABLE_KNOTS,
+        radial_knots: Optional[int] = None,
         radial_r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
         **kwargs,
     ) -> None:
@@ -226,8 +226,8 @@ class SevenNetCalculator(Calculator):
             Replay compatible CUDA calls by default. Set False to run eagerly.
         radial_table: bool | None, default=None
             Use Hermite interpolation by default for compatible checkpoints.
-        radial_knots: int, default=2048
-            Number of Hermite knots when interpolation is enabled.
+        radial_knots: int | None, default=None
+            Set the number of Hermite knots. The default uses 0.002 Å spacing.
         radial_r_min: float, default=0.0
             First Hermite knot in angstroms.
         """
@@ -372,7 +372,7 @@ class SevenNetCalculator(Calculator):
                 file_type == 'checkpoint' and isinstance(model, str)
                 and supports_radial_table(self.model)
             )
-        if use_radial_table and radial_knots < 2:
+        if use_radial_table and radial_knots is not None and radial_knots < 2:
             raise ValueError('radial_knots must be at least 2')
         if fused:
             if not supports_fused:
@@ -786,7 +786,7 @@ class SevenNetD3Calculator(SumCalculator):
         fused: Optional[bool] = None,
         cuda_graph: Optional[bool] = None,
         radial_table: Optional[bool] = None,
-        radial_knots: int = DEFAULT_RADIAL_TABLE_KNOTS,
+        radial_knots: Optional[int] = None,
         radial_r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
         **kwargs,  # pass extra kwargs to both calculators
     ) -> None:

@@ -154,7 +154,7 @@ them.
 The fused LunaTP kernels combine tensor products with radial weight lookup
 and force backpropagation. They can use exact radial MLP weights or cubic
 Hermite interpolation. Interpolation also works as a separate radial operation.
-The default table uses 2048 uniformly spaced knots from 0 Å to the cutoff.
+The default grid starts at 0 Å and uses 0.002 Å spacing.
 With a positive first knot, shorter distances use cubic extrapolation.
 
 See the [ASE](./ase_calculator.md#accelerating-inference) and
