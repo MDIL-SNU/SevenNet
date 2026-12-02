@@ -45,6 +45,17 @@ MODAL_ATTR: Final[str] = (
 MODAL_TYPE: Final[str] = 'modal_type'  # (1) one-hot index of modal
 EDGE_ATTR: Final[str] = 'edge_attr'  # (from spherical harmonics)
 EDGE_EMBEDDING: Final[str] = 'edge_embedding'  # (from edge embedding)
+BESSEL_COEFFS: Final[str] = 'bessel_coeffs'  # (n_basis,) jet inference path
+# jet inference path: dst-grouped edge order, built once per step by the first
+# conv layer (or given by the caller): rowptr int32 (n_local+1), perm int32 (E),
+# src int32 (E); E may exceed the real edge count
+JET_ROWPTR: Final[str] = 'jet_rowptr'
+JET_PERM: Final[str] = 'jet_perm'
+JET_SRC: Final[str] = 'jet_src'
+# halo pruning (L-hop halo replication): CPU int64 [n_1, ..., n_L] of the rows
+# each convolution layer t must fill (n_L = nlocal); absent = every layer fills
+# all rows of its input
+JET_LAYER_NOUT: Final[str] = 'jet_layer_nout'
 
 # inputs of loss function
 ENERGY: Final[str] = 'total_energy'  # (1)
@@ -248,6 +259,10 @@ USE_FLASH_TP = 'use_flash_tp'
 CUEQUIVARIANCE_CONFIG = 'cuequivariance_config'
 USE_OEQ = 'use_oeq'
 USE_LUNATP = 'use_lunatp'
+USE_JET = 'use_jet'
+JET_RADIAL_TABLE = 'jet_radial_table'  # grid points; 0 = exact radial MLP
+# exact radial MLP backward: 'split' (E x 64 fp32 buffer) or 'recompute' (no buffer)
+JET_EXACT_BACKWARD = 'jet_exact_backward'
 
 REG_PARAM = 'regularization_param'
 REG_WEIGHT = 'regularization_weight'

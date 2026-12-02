@@ -24,9 +24,13 @@ from sevenn.nn.sequential import AtomGraphSequential
 
 
 def _solve_accelerator(
-    enable_cueq: bool, enable_flash: bool, enable_oeq: bool, enable_lunatp: bool
+    enable_cueq: bool,
+    enable_flash: bool,
+    enable_oeq: bool,
+    enable_lunatp: bool,
+    enable_jet: bool = False,
 ):
-    if sum([enable_cueq, enable_flash, enable_oeq, enable_lunatp]) > 1:
+    if sum([enable_cueq, enable_flash, enable_oeq, enable_lunatp, enable_jet]) > 1:
         raise ValueError('Only one TP accelerator can be enabled.')
     if enable_cueq:
         import sevenn.nn.cue_helper as cue_helper
@@ -63,8 +67,14 @@ def _solve_accelerator(
                 'LunaTP is requested, but the package is not installed '
                 'or GPU not available.'
             )
+    elif enable_jet:
+        import sevenn.nn.jet_helper as jet_helper
+        if not jet_helper.is_jet_available():
+            raise ImportError(
+                'jet is requested, but the jet_mlip package is not installed.'
+            )
 
-    return enable_cueq, enable_flash, enable_oeq, enable_lunatp
+    return enable_cueq, enable_flash, enable_oeq, enable_lunatp, enable_jet
 
 
 def assert_atoms(
@@ -276,6 +286,7 @@ class SevenNetCheckpoint:
             'Elements': len(cfg.get('chemical_species', [])),
             'cuEquivariance used': cp_using_cueq,
             'FlashTP used': self.config.get('use_flash_tp', False),
+            'jet used': self.config.get(KEY.USE_JET, False),
         }
         if cfg.get('use_modality', False):
             dct['Modality'] = ', '.join(list(cfg.get('_modal_map', {}).keys()))
@@ -376,6 +387,9 @@ class SevenNetCheckpoint:
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        enable_jet: bool = False,
+        radial_table: bool = True,
+        exact_backward: str = 'split',
         _flash_lammps: bool = False,
     ) -> AtomGraphSequential:
         from .model_build import build_E3_equivariant_model
@@ -387,9 +401,12 @@ class SevenNetCheckpoint:
         cp_using_flash = self.config.get(KEY.USE_FLASH_TP, False)
         cp_using_oeq = self.config.get(KEY.USE_OEQ, False)
         cp_using_lunatp = self.config.get(KEY.USE_LUNATP, False)
+        cp_using_jet = self.config.get(KEY.USE_JET, False)
 
-        enable_cueq, enable_flash, enable_oeq, enable_lunatp = _solve_accelerator(
-            enable_cueq, enable_flash, enable_oeq, enable_lunatp
+        (
+            enable_cueq, enable_flash, enable_oeq, enable_lunatp, enable_jet
+        ) = _solve_accelerator(
+            enable_cueq, enable_flash, enable_oeq, enable_lunatp, enable_jet
         )
 
         assert not _flash_lammps or enable_flash
@@ -397,12 +414,23 @@ class SevenNetCheckpoint:
         cfg_new['_flash_lammps'] = _flash_lammps
         cfg_new[KEY.USE_OEQ] = enable_oeq
         cfg_new[KEY.USE_LUNATP] = enable_lunatp
+        cfg_new[KEY.USE_JET] = enable_jet
+        if enable_jet:
+            from sevenn.nn.jet_helper import table_size
+            cfg_new[KEY.JET_RADIAL_TABLE] = table_size(radial_table)
+        else:
+            cfg_new[KEY.JET_RADIAL_TABLE] = 0
+        cfg_new[KEY.JET_EXACT_BACKWARD] = exact_backward
 
-        if (cp_using_cueq, cp_using_flash, cp_using_oeq, cp_using_lunatp) == (
+        if (
+            cp_using_cueq, cp_using_flash, cp_using_oeq, cp_using_lunatp,
+            cp_using_jet,
+        ) == (
             enable_cueq,
             enable_flash,
             enable_oeq,
             enable_lunatp,
+            enable_jet,
         ):
             # backend not given, or checkpoint backend is same as requested
             model = build_E3_equivariant_model(cfg_new)
@@ -420,6 +448,7 @@ class SevenNetCheckpoint:
             cfg_new[KEY.USE_FLASH_TP] = enable_flash
             cfg_new[KEY.USE_OEQ] = enable_oeq
             cfg_new[KEY.USE_LUNATP] = enable_lunatp
+            cfg_new[KEY.USE_JET] = enable_jet
             model = build_E3_equivariant_model(cfg_new)
             stct_src = compat.patch_state_dict_if_old(
                 self.model_state_dict, self.config, model

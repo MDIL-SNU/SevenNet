@@ -181,10 +181,14 @@ class SpeciesWiseRescale(nn.Module):
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
 
+        inp = data[self.key_input].to(self.shift.dtype)
         indices = data[self.key_indices]
+        if indices.shape[0] != inp.shape[0]:
+            # halo pruning: atom types cover all nodes, the readout only the
+            # local atoms
+            indices = indices[: inp.shape[0]]
         scale = self.scale[indices].view(-1, 1)
         shift = self.shift[indices].view(-1, 1)
-        inp = data[self.key_input].to(shift.dtype)
         data[self.key_output] = inp * scale + shift
 
         return data
@@ -375,6 +379,11 @@ class ModalWiseRescale(nn.Module):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
 
         atom_indices = data[self.key_atom_indices]
+        inp = data[self.key_input]
+        if atom_indices.shape[0] != inp.shape[0]:
+            # halo pruning: atom types cover all nodes, the readout only the
+            # local atoms
+            atom_indices = atom_indices[: inp.shape[0]]
         if self._is_batch_data:
             batch = data[KEY.BATCH]
             modal_indices = data[self.key_modal_indices][batch]
@@ -391,7 +400,7 @@ class ModalWiseRescale(nn.Module):
             if self.use_modal_wise_scale
             else self.scale[atom_indices]
         )
-        inp = data[self.key_input].to(shift.dtype)
+        inp = inp.to(shift.dtype)
         data[self.key_output] = inp * scale.view(-1, 1) + shift.view(-1, 1)
 
         return data

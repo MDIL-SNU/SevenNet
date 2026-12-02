@@ -62,6 +62,9 @@ class SelfConnectionIntro(nn.Module):
 
         x = data[self.key_x]
         operand = data[self.key_operand]
+        if operand.shape[0] != x.shape[0]:
+            # halo pruning: node attributes cover all nodes, x only the live rows
+            operand = operand[: x.shape[0]]
         data[KEY.SELF_CONNECTION_TEMP] = self.fc_tensor_product(x, operand)
 
         return data
@@ -132,6 +135,10 @@ class SelfConnectionOutro(nn.Module):
 
         x = data[self.key_x]
         sc_temp = data[KEY.SELF_CONNECTION_TEMP]
+        if sc_temp.shape[0] != x.shape[0]:
+            # halo pruning: intro ran on the block input, conv output has
+            # n_{t+1} rows
+            sc_temp = sc_temp[: x.shape[0]]
 
         data[self.key_x] = x + sc_temp
         del data[KEY.SELF_CONNECTION_TEMP]

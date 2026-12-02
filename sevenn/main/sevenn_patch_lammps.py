@@ -36,6 +36,16 @@ def add_args(parser):
         help='Enable OpenEquivariance',
         action='store_true',
     )
+    ag.add_argument(
+        '--jet',
+        '--enable_jet',
+        dest='jet',
+        nargs='?',
+        const='auto',
+        default=None,
+        metavar='SO',
+        help='Enable jet; optional path to its .so (default: installed one)',
+    )
     # cxx_standard is detected automatically
 
 
@@ -65,6 +75,20 @@ def run(args):
         if not osp.isfile(so_oeq):
             raise ValueError(f'OEQ .so file not found: {so_oeq}')
         print(f'  - OEQ support enabled: {so_oeq}')
+
+    so_jet = ''
+    if args.jet:
+        if args.jet == 'auto':
+            try:
+                import jet_mlip
+            except ImportError:
+                raise ImportError('jet import failed.')
+            so_jet = jet_mlip.library_path()
+        else:
+            so_jet = osp.abspath(args.jet)
+        if not osp.isfile(so_jet):
+            raise ValueError(f'jet .so file not found: {so_jet}')
+        print(f'  - jet support enabled: {so_jet}')
 
     so_lammps = ''
     if args.enable_flash:
@@ -111,6 +135,11 @@ def run(args):
     if args.enable_oeq:
         assert osp.isfile(so_oeq)
         cmd += f' {so_oeq}'
+
+    if args.jet:
+        if not args.enable_oeq:
+            cmd += ' NONE'  # positional: fill the oeq slot
+        cmd += f' {so_jet}'
 
     res = subprocess.run(cmd.split())
     return res.returncode  # is it meaningless?

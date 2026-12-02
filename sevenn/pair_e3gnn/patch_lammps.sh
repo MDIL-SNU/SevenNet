@@ -5,17 +5,19 @@ cxx_standard=$2 # 14, 17
 d3_support=$3 # 1, 0
 flashTP_so="${4:-NONE}"
 oeq_so="${5:-NONE}"
+jet_so="${6:-NONE}"
 SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
 enable_flashTP=0
 enable_oeq=0
+enable_jet=0
 
 ###########################################
 # Check if the given arguments are valid  #
 ###########################################
 
 # Check the number of arguments
-if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
-    echo "Usage: sh patch_lammps.sh {lammps_root} {cxx_standard} {d3_support} {flashTP_so} {oeq_so}"
+if [ "$#" -lt 3 ] || [ "$#" -gt 6 ]; then
+    echo "Usage: sh patch_lammps.sh {lammps_root} {cxx_standard} {d3_support} {flashTP_so} {oeq_so} {jet_so}"
     echo "  {lammps_root}: Root directory of LAMMPS source"
     echo "  {cxx_standard}: C++ standard (14, 17)"
     echo "  {d3_support}: Support for pair_d3 (1, 0)"
@@ -58,6 +60,16 @@ elif [ "$oeq_so" = "NONE" ]; then
 else
     echo "[OEQ] Skipped: nvalid or missing oeq_so given"
     oeq_so="NONE"
+fi
+
+if [ -f "$jet_so" ]; then
+    echo "Using jet_so: $jet_so"
+    enable_jet=1
+elif [ "$jet_so" = "NONE" ]; then
+    echo "[Jet] Skipped: not provided"
+else
+    echo "[Jet] Skipped: Invalid or missing jet_so given"
+    jet_so="NONE"
 fi
 
 # Check if the patch is already applied
@@ -124,6 +136,10 @@ cp $SCRIPT_DIR/{pair_e3gnn,pair_e3gnn_parallel,comm_brick}.h $lammps_root/src/
 cp $SCRIPT_DIR/graph_stage.h $lammps_root/src/
 # Always copy the oEq autograd bridge (pair_e3gnn.cpp has an extern reference to it)
 cp $SCRIPT_DIR/pair_e3gnn_oeq_autograd.cpp $lammps_root/src/  # TODO: set this as oeq-specific
+# pair_style jet/e3gnn needs CUDA headers: only with jet
+if [ "$enable_jet" -eq 1 ]; then
+    cp $SCRIPT_DIR/pair_jet_e3gnn.{cpp,h} $lammps_root/src/
+fi
 
 # 2. Patch cmake/CMakeLists.txt
 sed -i "s/set(CMAKE_CXX_STANDARD 11)/set(CMAKE_CXX_STANDARD $cxx_standard)/" $lammps_root/cmake/CMakeLists.txt
@@ -165,6 +181,13 @@ if [ "$enable_oeq" -eq 1 ]; then
     optional_libs+=("    \${CMAKE_CURRENT_LIST_DIR}/oeq/liboeq_stable_cuda_aoti.so")
     optional_rpaths+=("\${CMAKE_CURRENT_LIST_DIR}/oeq")
     mkdir -p $lammps_root/cmake/oeq && cp $oeq_so $lammps_root/cmake/oeq/liboeq_stable_cuda_aoti.so && echo "[OEQ] oeq so file copied"
+fi
+
+if [ "$enable_jet" -eq 1 ]; then
+    optional_libs+=("    \${CMAKE_CURRENT_LIST_DIR}/jet_mlip/libjet_mlip.so")
+    optional_rpaths+=("\${CMAKE_CURRENT_LIST_DIR}/jet_mlip")
+    # symlink, not a copy: a rebuilt jet_mlip reaches this LAMMPS without patching again
+    mkdir -p $lammps_root/cmake/jet_mlip && ln -sf "$(realpath "$jet_so")" $lammps_root/cmake/jet_mlip/libjet_mlip.so && echo "[Jet] jet so file linked"
 fi
 
 if [ ${#optional_libs[@]} -gt 0 ]; then
@@ -228,6 +251,12 @@ if [ "$enable_oeq" -eq 1 ]; then
     echo "  - Copied oeq .so to $lammps_root/cmake/oeq/"
     echo "  - Copied pair_e3gnn_oeq_autograd.cpp to $lammps_root/src/"
     echo "  - Patched CMakeLists.txt: link liboeq_stable_cuda_aoti.so"
+    echo
+fi
+if [ "$enable_jet" -eq 1 ]; then
+    echo "  - Linked jet .so in $lammps_root/cmake/jet_mlip/"
+    echo "  - Copied pair_jet_e3gnn to $lammps_root/src/"
+    echo "  - Patched CMakeLists.txt: link libjet_mlip.so"
     echo
 fi
 if [ "$d3_support" -ne 0 ]; then

@@ -102,6 +102,16 @@ def init_model_config(config: Dict[str, Any]) -> Dict[str, Any]:
         model_meta[key] = config_initialize(
             key, config, default, _const.MODEL_CONFIG_CONDITION
         )
+    if model_meta[KEY.JET_RADIAL_TABLE] > 0:
+        raise ValueError(
+            'jet_radial_table is an inference-only option (sevenn get_model '
+            '--radial_table); remove it from the training yaml'
+        )
+    if model_meta[KEY.JET_EXACT_BACKWARD] not in ('split', 'recompute'):
+        raise ValueError(
+            "jet_exact_backward must be 'split' or 'recompute', "
+            f'got {model_meta[KEY.JET_EXACT_BACKWARD]!r}'
+        )
 
     unknown_keys = [key for key in config.keys() if key not in model_meta.keys()]
     if len(unknown_keys) != 0:
