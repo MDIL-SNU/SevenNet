@@ -25,6 +25,7 @@ SevenNet offers various pretrained models, MD engines (ASE, LAMMPS), and user in
 
    ase_calculator
    torchsim
+   nvalchemi
    cli
    reewc
    d3
