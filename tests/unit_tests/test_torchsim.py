@@ -35,6 +35,7 @@ if not TORCH_SIM_AVAILABLE:
 
 import sevenn.util
 from sevenn.calculator import SevenNetCalculator
+from sevenn.nn.radial_table import RadialTable
 from sevenn.nn.sequential import AtomGraphSequential
 from sevenn.torchsim import SevenNetModel
 
@@ -58,19 +59,35 @@ def pretrained_sevenn_model() -> AtomGraphSequential:
 def sevenn_model(pretrained_sevenn_model: AtomGraphSequential) -> SevenNetModel:
     """Create a SevenNetModel wrapper for the pretrained model."""
     return SevenNetModel(
-        model=pretrained_sevenn_model, modal=modal_name, device=DEVICE, dtype=DTYPE
+        model=pretrained_sevenn_model,
+        modal=modal_name,
+        device=DEVICE,
+        dtype=DTYPE,
+        radial_table=False,
     )
 
 
 @pytest.fixture
 def sevenn_calculator() -> SevenNetCalculator:
     """Create a SevenNetCalculator for consistency testing."""
-    return SevenNetCalculator(model_name, modal=modal_name, device=str(DEVICE))
+    # Match the eager radial MLP used by SevenNetModel.
+    return SevenNetCalculator(
+        model_name,
+        modal=modal_name,
+        device=str(DEVICE),
+        radial_table=False,
+        cuda_graph=False,
+        fused=False,
+    )
 
 
-def test_sevenn_model_output_validation(sevenn_model: SevenNetModel) -> None:
-    """Test that a model implementation follows the ModelInterface contract."""
-    validate_model_outputs(sevenn_model, DEVICE, DTYPE)
+def test_sevenn_model_output_validation(
+    pretrained_sevenn_model: AtomGraphSequential,
+) -> None:
+    """Validate the interface with its default radial table enabled."""
+    model = SevenNetModel(pretrained_sevenn_model, modal=modal_name, device=DEVICE)
+    assert any(isinstance(module, RadialTable) for module in model.modules())
+    validate_model_outputs(model, DEVICE, DTYPE)
 
 
 def test_sevenn_model_dtype_validation(

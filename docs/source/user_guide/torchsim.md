@@ -24,10 +24,13 @@ from sevenn.torchsim import SevenNetModel
 model = SevenNetModel(model="7net-omni", modal="mpa")
 ```
 
-You can enable accelerators (cuEquivariance, flashTP, or OpenEquivariance) via the corresponding flags. For more information about accelerators, follow [here](./accelerator.md).
+When loading a checkpoint, select a [tensor product accelerator](./accelerator.md)
+with `enable_cueq=True` for cuEquivariance, `enable_flash=True` for FlashTP,
+`enable_oeq=True` for OpenEquivariance, or `enable_lunatp=True` for LunaTP
+(experimental).
+
 ```python
-model = SevenNetModel(model="7net-omni", modal="mpa", enable_oeq=True)
-# or enable_cueq=True or enable_flash=True
+model = SevenNetModel(model="7net-omni", modal="mpa", enable_lunatp=True)
 ```
 
 The `device` parameter defaults to `auto` (CUDA if available, otherwise CPU).

@@ -13,6 +13,7 @@ from torch_geometric.loader.dataloader import Collater
 import sevenn._keys as key
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.batch_d3 import BatchD3
+from sevenn.nn.radial_table import supports_radial_table, tabulate_radial
 from sevenn.util import load_checkpoint
 
 try:
@@ -79,6 +80,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        radial_table: bool = True,
         compute_atomic_virial: bool = False,
         device: torch.device | str = 'auto',
         dtype: torch.dtype = torch.float32,
@@ -100,6 +102,8 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
             enable_flash (bool): Enable flashTP backend.
             enable_oeq (bool): Enable OpenEquivariance backend.
             enable_lunatp (bool): Enable LunaTP backend.
+            radial_table (bool): Interpolate radial weights for compatible models.
+                An existing model instance is configured in place.
             neighbor_list_fn (Callable): Neighbor list function to use.
                 Default is torch_nl_linked_cell.
             device (torch.device | str): Device to run the model on
@@ -171,6 +175,8 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
 
         self.model = model.to(self._device)
         self.model = self.model.eval()
+        if radial_table and supports_radial_table(self.model):
+            tabulate_radial(self.model)
 
         self.implemented_properties = ['energy', 'forces', 'stress']
 
@@ -323,6 +329,7 @@ class SevenNetD3Model(ModelInterface):
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        radial_table: bool = True,
         neighbor_list_fn: Callable | None = None,
         device: torch.device | str = 'auto',
         dtype: torch.dtype = torch.float32,
@@ -347,6 +354,7 @@ class SevenNetD3Model(ModelInterface):
             enable_flash=enable_flash,
             enable_oeq=enable_oeq,
             enable_lunatp=enable_lunatp,
+            radial_table=radial_table,
             neighbor_list_fn=neighbor_list_fn,
             device=device,
             dtype=dtype,
