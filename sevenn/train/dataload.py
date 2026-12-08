@@ -28,6 +28,8 @@ from sevenn.atom_graph_data import AtomGraphData
 
 from .dataset import AtomGraphDataset
 
+ASELMDB_EXTENSIONS = ('.aselmdb', '.lmdb')
+
 
 def _graph_build_matscipy(cutoff: float, pbc, cell, pos):
     pbc_x = pbc[0]
@@ -357,9 +359,16 @@ def ase_reader(
     **kwargs,
 ) -> List[ase.Atoms]:
     """
-    Wrapper of ase.io.read
+    Wrapper of ase.io.read, which also reads .aselmdb and .lmdb files
     """
-    atoms_list = ase.io.read(filename, index=index, **kwargs)
+    if str(filename).endswith(ASELMDB_EXTENSIONS):
+        from .aselmdb_dataset import LMDBDatabase
+
+        with LMDBDatabase(filename, readonly=True, **kwargs) as db:
+            ids = np.atleast_1d(db.ids[string2index(str(index))])
+            atoms_list = [db._get_row(int(i)).toatoms() for i in ids]
+    else:
+        atoms_list = ase.io.read(filename, index=index, **kwargs)
     if not isinstance(atoms_list, list):
         atoms_list = [atoms_list]
 

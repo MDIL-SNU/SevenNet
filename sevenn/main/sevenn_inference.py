@@ -67,6 +67,13 @@ def add_args(parser):
         help='modality for multi-modal inference',
     )
     ag.add_argument(
+        '--sequence',
+        type=str,
+        default=None,
+        help='.npy file of the rows of .aselmdb targets to evaluate, '
+             'counted over all files in sorted order',
+    )
+    ag.add_argument(
         '-cueq',
         '--enable_cueq',
         help='use cuEquivariance to accelerate inference',
@@ -168,6 +175,7 @@ def run(args):
         enable_flash=args.enable_flash,
         enable_oeq=args.enable_oeq,
         enable_lunatp=args.enable_lunatp,
+        sequence=args.sequence,
         **fmt_kwargs,
     )
 

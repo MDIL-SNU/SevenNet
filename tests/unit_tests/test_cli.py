@@ -221,6 +221,80 @@ def test_inference_labeled_w_kwargs(atoms_hfo, tmp_path):
     assert np.allclose(float(per_graph['stress_xy']), 6 * stress_coeff)
 
 
+@pytest.fixture
+def aselmdb_dir(tmp_path, small_lmdb):
+    from sevenn.train.aselmdb_dataset import LMDBDatabase
+
+    atoms_list = ase.io.read(hfo2_path, index=':')
+    for name, rows in {'a': atoms_list, 'nested/b': atoms_list[::-1]}.items():
+        path = tmp_path / 'db' / f'{name}.aselmdb'
+        path.parent.mkdir(exist_ok=True)
+        with LMDBDatabase(path) as db:
+            for atoms in rows:
+                db.write(atoms)
+    return tmp_path / 'db'
+
+
+def _infer(output_dir, *args):
+    cli_args = ['sevenn_inference', '-o', str(output_dir), cp_0_path]
+    cli_args += map(str, args)
+    with mock.patch('sys.argv', cli_args):
+        inference_main()
+    rows = []
+    for name in ['info.csv', 'per_graph.csv']:
+        with open(output_dir / name, 'r') as f:
+            rows.append(list(csv.DictReader(f)))
+    files = [os.path.basename(row['file']) for row in rows[0] if 'file' in row]
+    return files, [float(row['inferred_total_energy']) for row in rows[1]]
+
+
+def test_inference_aselmdb(aselmdb_dir, tmp_path):
+    _, ref = _infer(tmp_path / 'ref', hfo2_path)
+    both = ['a.aselmdb'] * 2 + ['b.aselmdb'] * 2
+
+    files, energy = _infer(tmp_path / 'dir', aselmdb_dir)
+    assert files == both
+    assert np.allclose(energy, ref + ref[::-1])
+
+    files, energy = _infer(
+        tmp_path / 'mixed', aselmdb_dir, hfo2_path, '--kwargs', 'index=-1'
+    )
+    assert files == ['a.aselmdb', 'b.aselmdb', 'hfo2.extxyz']
+    assert np.allclose(energy, [ref[1], ref[0], ref[1]])
+
+    _, energy = _infer(tmp_path / 'graph', aselmdb_dir, '--save_graph')
+    assert np.allclose(energy, ref + ref[::-1])
+    assert (tmp_path / 'graph' / 'sevenn_data' / 'saved_graph.pt').is_file()
+
+    with pytest.raises(TypeError):
+        _infer(tmp_path / 'unknown', aselmdb_dir, '--kwargs', 'unknown=1')
+
+
+def test_inference_aselmdb_sequence(aselmdb_dir, atoms_hfo, tmp_path):
+    from sevenn.train.aselmdb_dataset import LMDBDatabase
+
+    _, ref = _infer(tmp_path / 'ref', hfo2_path)
+    np.save(tmp_path / 'seq.npy', [2, 0])
+    sequence = ['--sequence', tmp_path / 'seq.npy']
+
+    files, energy = _infer(tmp_path / 'seq', aselmdb_dir, *sequence)
+    assert files == ['b.aselmdb', 'a.aselmdb']
+    assert np.allclose(energy, [ref[1], ref[0]])
+
+    with pytest.raises(ValueError, match='sequence'):
+        _infer(tmp_path / 'xyz', hfo2_path, *sequence)
+    with pytest.raises(ValueError, match='sequence'):
+        _infer(tmp_path / 'graph', aselmdb_dir, '--save_graph', *sequence)
+
+    with LMDBDatabase(aselmdb_dir / 'a.aselmdb') as db:
+        db.write(atoms_hfo)  # the third row, unlabeled
+    for args in [[], sequence]:
+        with pytest.raises(ValueError, match='allow_unlabeled'):
+            _infer(tmp_path / 'unlabeled', aselmdb_dir, *args)
+    assert len(_infer(tmp_path / 'au', aselmdb_dir, '-au')[1]) == 5
+    assert len(_infer(tmp_path / 'au_seq', aselmdb_dir, '-au', *sequence)[1]) == 2
+
+
 @pytest.mark.parametrize(
     'preset_name,mode,data_path',
     [

@@ -62,6 +62,7 @@ sevenn inference checkpoint_best.pth path_to_my_structures/*
 ```
 
 This will create the `inference_results` directory, where CSV files contain predicted energy, force, stress, and their references (if available).
+Targets can also be `.aselmdb` or `.lmdb` files, or directories of them; `--sequence rows.npy` then selects rows by index.
 See `sevenn inference --help` for more information.
 
 

@@ -1,12 +1,15 @@
 import csv
+import glob
 import os
-from typing import Iterable, List, Optional, Union
+from typing import Iterable, List, Optional, Tuple, Union
 
 import numpy as np
+from ase import Atoms
 from torch_geometric.loader import DataLoader
 from tqdm import tqdm
 
 import sevenn._keys as KEY
+import sevenn.train.dataload as dataload
 import sevenn.util as util
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.train.graph_dataset import SevenNetGraphDataset
@@ -138,6 +141,29 @@ def _patch_data_info(
         info_dict.update({k: '' for k in keys if k not in info_dict})
 
 
+def _expand_aselmdb_dir(target: str) -> List[str]:
+    """Files of a directory of .aselmdb or .lmdb files, else the target itself"""
+    files = glob.glob(f'{glob.escape(target)}/**/*', recursive=True)
+    files = [f for f in files if f.endswith(dataload.ASELMDB_EXTENSIONS)]
+    return sorted(files) or [target]
+
+
+def _read_aselmdb_sequence(
+    files: List[str], sequence: str, **label_keys
+) -> Tuple[List[Atoms], List[str]]:
+    """Rows `sequence` (.npy) of the concatenated files, and the file of each"""
+    from sevenn.train.aselmdb_dataset import AseDBDataset
+
+    if not all(f.endswith(dataload.ASELMDB_EXTENSIONS) for f in files):
+        raise ValueError('sequence supports .aselmdb and .lmdb targets only')
+    dataset = AseDBDataset(files)
+    rows = np.arange(len(dataset))[np.load(sequence)]
+    db_idx = np.searchsorted(dataset._idlen_cumulative, rows, side='right')
+    atoms_list = [dataset.get_atoms(int(i)) for i in rows]
+    row_files = [str(dataset.dbs[i].filename) for i in db_idx]
+    return dataload._set_atoms_y(atoms_list, **label_keys), row_files
+
+
 def inference(
     checkpoint: str,
     targets: Union[str, List[str]],
@@ -152,6 +178,7 @@ def inference(
     enable_flash: bool = False,
     enable_oeq: bool = False,
     enable_lunatp: bool = False,
+    sequence: Optional[str] = None,
     **data_kwargs,
 ) -> None:
     """
@@ -165,12 +192,13 @@ def inference(
         checkpoint: model checkpoint path,
         target: path, or list of path to evaluate. Supports
             ASE readable, sevenn_data/*.pt, .sevenn_data, and
-            structure_list
+            structure_list, .aselmdb, .lmdb, and directories of the last two
         output_dir: directory to write results
         num_workers: number of workers to build graph
         device: device to evaluate, defaults to 'auto'
         batch_size: batch size for inference
         save_grpah: if True, save preprocessed graph to output dir
+        sequence: .npy file of the rows of .aselmdb targets to evaluate
         data_kwargs: keyword arguments used when reading targets,
             for example, given index='-1', only the last snapshot
             will be evaluated if it was ASE readable.
@@ -198,7 +226,21 @@ def inference(
         targets = [targets]
 
     full_file_list = []
-    if save_graph:
+    targets = [f for t in targets for f in _expand_aselmdb_dir(t)]
+    if sequence is not None:
+        if save_graph:
+            raise ValueError('sequence and save_graph are mutually exclusive')
+        atoms_list, full_file_list = _read_aselmdb_sequence(
+            targets, sequence, **data_kwargs
+        )
+        dataset = dataload.graph_build(
+            atoms_list,
+            cutoff,
+            num_workers,
+            transfer_info=False,
+            allow_unlabeled=allow_unlabeled,
+        )
+    elif save_graph:
         dataset = SevenNetGraphDataset(
             cutoff=cutoff,
             root=output_dir,
