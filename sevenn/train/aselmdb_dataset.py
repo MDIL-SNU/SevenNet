@@ -367,9 +367,10 @@ class LMDBDatabase(Database):
             self.deleted_ids = orjson.loads(zlib.decompress(deleted_ids_data))
 
         # Reconstruct the full id list
-        self.ids = [
-            i for i in range(1, self._nextid) if i not in set(self.deleted_ids)
-        ]
+        deleted = set(self.deleted_ids)
+        ids = [i for i in range(1, self._nextid) if i not in deleted]
+        # an array is not copied by forked workers through reference counts
+        self.ids = np.asarray(ids, dtype=np.int64) if self.readonly else ids
 
 
 class AseDBDataset:
@@ -412,15 +413,16 @@ class AseDBDataset:
         self.db_ids = []
         for db in self.dbs:
             if hasattr(db, 'ids'):
-                self.db_ids.append(db.ids)
+                ids = db.ids
             else:
                 # this is the slow alternative
-                self.db_ids.append([row.id for row in db.select()])
+                ids = [row.id for row in db.select()]
+            self.db_ids.append(np.asarray(ids, dtype=np.int64))
 
         idlens = [len(ids) for ids in self.db_ids]
         self._idlen_cumulative = np.cumsum(idlens).tolist()
 
-        self.ids = list(range(sum(idlens)))
+        self.ids = range(sum(idlens))
         self.num_samples = len(self.ids)
 
         if self.num_samples == 0:
@@ -443,7 +445,7 @@ class AseDBDataset:
             el_idx = idx - self._idlen_cumulative[db_idx - 1]
         assert el_idx >= 0
 
-        atoms_row = self.dbs[db_idx]._get_row(self.db_ids[db_idx][el_idx])
+        atoms_row = self.dbs[db_idx]._get_row(int(self.db_ids[db_idx][el_idx]))
         atoms = atoms_row.toatoms()
 
         if isinstance(atoms_row.data, dict):

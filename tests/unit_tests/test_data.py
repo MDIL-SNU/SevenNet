@@ -512,3 +512,20 @@ def test_graph_build_ase_and_matscipy(atoms_type):
     assert torch.allclose(ase_pred_force, matsci_pred_force, atol=1e-06)
     if vol != 0:  # pbc system
         assert torch.allclose(ase_pred_stress, matsci_pred_stress)
+
+
+def test_read_only_lmdb_ids(tmp_path, small_lmdb):
+    from sevenn.train.aselmdb_dataset import AseDBDataset, LMDBDatabase
+
+    path = str(tmp_path / 'test.aselmdb')
+    with LMDBDatabase(path) as db:
+        for atoms in _samples.values():
+            db.write(atoms)
+        db.delete([2])
+        assert db.ids == [1, 3, 4]
+
+    dataset = AseDBDataset(path)
+    assert isinstance(dataset.dbs[0].ids, np.ndarray)
+    assert dataset.dbs[0].ids.tolist() == [1, 3, 4]
+    read = [dataset.get_atoms(i).get_chemical_formula() for i in range(3)]
+    assert read == ['ClNa', 'H', 'Cu']
