@@ -330,3 +330,47 @@ def test_sevenn_preset(preset_name, mode, data_path, tmp_path):
     assert (tmp_path / 'lc.csv').is_file() or (tmp_path / 'log.csv').is_file()
     assert (tmp_path / 'log.sevenn').is_file()
     assert (tmp_path / 'checkpoint_best.pth').is_file()
+
+
+@pytest.mark.parametrize(
+    'preset_name,mode,train_key',
+    [
+        ('base', 'train_v2', 'load_trainset_path'),
+        ('sevennet-0', 'train_v1', 'load_dataset_path'),
+    ],
+)
+def test_valid_loader_kwargs(preset_name, mode, train_key, tmp_path, monkeypatch):
+    import sevenn.main.sevenn as train_main
+    import sevenn.scripts.train as train_script
+
+    # run() keeps the datasets of earlier tests in this dict
+    config = train_main.global_config.items()
+    config = {k: v for k, v in config if not k.startswith('load_')}
+    monkeypatch.setattr(train_main, 'global_config', config)
+    with open(os.path.join(preset, preset_name + '.yaml'), 'r') as f:
+        cfg = yaml.safe_load(f)
+    cfg['data'].pop('load_testset_path', None)
+    cfg['data'].update({
+        train_key: hfo2_path,
+        'load_validset_path': hfo2_path,
+        'batch_size': 2,
+        'valid_loader_kwargs': {'batch_size': 1},
+    })
+    input_yam = str(tmp_path / 'input.yaml')
+    with open(input_yam, 'w') as f:
+        yaml.dump(cfg, f)
+
+    batch_sizes = []
+
+    def stop(*_):
+        raise InterruptedError
+
+    monkeypatch.setattr(
+        train_script, 'DataLoader', lambda **kw: batch_sizes.append(kw['batch_size'])
+    )
+    monkeypatch.setattr(train_script, 'build_E3_equivariant_model', stop)
+    cli_args = ['sevenn', 'train', '-w', str(tmp_path), '-m', mode, input_yam]
+    monkeypatch.setattr('sys.argv', cli_args)
+    with pytest.raises(InterruptedError):
+        sevenn_main()
+    assert batch_sizes == [2, 1]  # training, validation

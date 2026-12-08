@@ -53,6 +53,11 @@ def loader_from_config(
 
     if (loader_kwargs := config.get(KEY.LOADER_KWARGS, None)) is not None:
         loader_args.update(**loader_kwargs)
+    if dataset_key != 'trainset':
+        loader_args.update(config.get(KEY.VALID_LOADER_KWARGS) or {})
+        if not loader_args.get('num_workers', 0):  # they need workers
+            loader_args.pop('persistent_workers', None)
+            loader_args.pop('prefetch_factor', None)
 
     world_size, rank = 1, 0
     if config[KEY.IS_DDP]:
@@ -230,7 +235,7 @@ def train(config, working_dir: str):
 
     # config updated
     train, valid, _ = processing_dataset(config, working_dir)
-    datasets = {'dataset': train, 'validset': valid}
+    datasets = {'trainset': train, 'validset': valid}
     loaders = {
         k: loader_from_config(config, v, dataset_key=k) for k, v in datasets.items()
     }
