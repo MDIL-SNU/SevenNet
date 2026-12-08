@@ -281,3 +281,14 @@ def test_single_modal_conversion_predictions(modal, use_bias, scale_only):
             torch.testing.assert_close(
                 actual[key], expected[key], rtol=1e-5, atol=atol,
             )
+
+
+def test_frozen_bessel_moves_with_module():
+    from sevenn.nn.edge_embedding import BesselBasis
+
+    b = BesselBasis(6.0, 8, trainable_coeff=False)
+    assert 'coeffs' not in b.state_dict()  # old checkpoints still load
+    b = b.to(torch.float64)
+    assert b(torch.rand(3, dtype=torch.float64) + 1.0).dtype == torch.float64
+    if torch.cuda.is_available():
+        assert b.cuda()(torch.rand(3, device='cuda') + 1.0).is_cuda
