@@ -28,6 +28,7 @@ def run(args):
     """
     import random
     import sys
+    from datetime import timedelta
 
     import torch
     import torch.distributed as dist
@@ -93,8 +94,15 @@ def run(args):
         else:
             raise ValueError(f'Unknown distributed backend: {distributed_backend}')
 
+        if distributed_backend == 'nccl':  # must precede init_process_group
+            torch.cuda.set_device(torch.device('cuda', local_rank))
+        # large datasets can exceed the NCCL default of 10 minutes
+        timeout_min = float(os.environ.get('SEVENN_DIST_TIMEOUT_MIN', 30))
         dist.init_process_group(
-            backend=distributed_backend, world_size=world_size, rank=rank
+            backend=distributed_backend,
+            world_size=world_size,
+            rank=rank,
+            timeout=timedelta(minutes=timeout_min),
         )
     else:
         local_rank, rank, world_size = 0, 0, 1

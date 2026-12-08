@@ -392,6 +392,29 @@ def test_processing_epoch_v2(HfO2_loader, tmp_path):
     assert lasts[-2] == '0.087873'  # myset Force MAE
 
 
+@pytest.mark.parametrize('rank', [0, 4])
+def test_only_global_rank_0_writes_checkpoints(rank, tmp_path, monkeypatch):
+    import sevenn.train.trainer as trainer_module
+
+    class DDP(torch.nn.Module):
+        def __init__(self, module):
+            super().__init__()
+            self.module = module
+
+    monkeypatch.setenv('LOCAL_RANK', '0')  # the first process of its node
+    monkeypatch.setattr(trainer_module.dist, 'get_rank', lambda: rank)
+    monkeypatch.setattr(trainer_module.dist, 'barrier', lambda: None)
+    monkeypatch.setattr(trainer_module, 'DDP', DDP)
+
+    trainer_args, _, _ = Trainer.args_from_checkpoint(cp_0_path)
+    trainer = Trainer(
+        **trainer_args, device='cpu', distributed=True, distributed_backend='mpi'
+    )
+    assert trainer.rank == rank
+    trainer.write_checkpoint(str(tmp_path / 'cp.pth'))
+    assert (tmp_path / 'cp.pth').is_file() == (rank == 0)
+
+
 def test_data_weight(graph_dataset_path, tmp_path):
     cfg = get_config(
         {

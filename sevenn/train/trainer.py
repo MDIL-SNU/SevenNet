@@ -54,7 +54,7 @@ class Trainer:
 
         if distributed:
             local_rank = int(os.environ['LOCAL_RANK'])
-            self.rank = local_rank
+            self.rank = dist.get_rank()
             if distributed_backend == 'nccl':
                 device = torch.device('cuda', local_rank)
                 self.model = DDP(model.to(device), device_ids=[device])
