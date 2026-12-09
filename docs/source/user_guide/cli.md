@@ -79,14 +79,14 @@ See {doc}`accelerator` for installation of accelerators.
 sevenn get_model \
     {pretrained_name or checkpoint_path} \
     {--use_mliap} \  # For LAMMPS ML-IAP use.
-    {--enable_flash | --enable_cueq | --enable_oeq} \  # For accelerators.
+    {--enable_flash | --enable_cueq | --enable_oeq | --enable_jet} \  # For accelerators.
     {--modal {task_name}} \  # Required when using multi-fidelity model
     {--get_parallel}  # For parallel MD simulations
 ```
 
 If `--use_mliap` is not set (TorchScript version), it will create `deployed_serial.pt` or a directory containing several `deployed_parallel_*.pt` files for parallel execution.
 They can be used as a LAMMPS potential with the `e3gnn` or `e3gnn/parallel` pair_style in LAMMPS.
-In this case, `--enable_flash` and `--enable_oeq` are available.
+In this case, `--enable_flash`, `--enable_oeq`, and `--enable_jet` are available (`--enable_jet` serial models use the `jet/e3gnn` pair_style; parallel models use `e3gnn/parallel`).
 Check {doc}`lammps_torch` for installation and lammps script in this use case.
 
 If `--use_mliap` is set, it will create `deployed_serial_mliap.pt`.
@@ -110,6 +110,9 @@ checkpoint to resume with its optimizer and scheduler state.
 ```bash
 # deyploy 7net-0 with flashTP enabled for LAMMPS PyTorch (TorchScript) interface
 sevenn get_model 7net-0 --enable_flash
+
+# deploy 7net-0 with JET enabled for LAMMPS PyTorch (TorchScript) interface
+sevenn get_model 7net-0 --enable_jet
 
 # deyploy 7net-0 with flashTP enabled for LAMMPS ML-IAP interface
 sevenn get_model 7net-0 --use_mliap --enable_flash

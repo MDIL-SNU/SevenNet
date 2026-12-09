@@ -345,6 +345,7 @@ void PairE3GNN::coeff(int narg, char **arg) {
       {"dtype", ""},
       {"flashTP", "version mismatch"},
       {"oeq", "version mismatch"},
+      {"jet_csr", "no"},
       {"time", ""}};
 
   // model loading from input
@@ -352,6 +353,9 @@ void PairE3GNN::coeff(int narg, char **arg) {
     model = torch::jit::load(std::string(arg[2]), device, meta_dict);
   } catch (const c10::Error &e) {
     error->all(FLERR, "error loading the model, check the path of the model");
+  }
+  if (meta_dict["jet_csr"] == "yes") {
+    error->all(FLERR, "this model is deployed with jet: use pair_style jet/e3gnn");
   }
   // model = torch::jit::freeze(model); model is already freezed
 

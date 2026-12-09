@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - Supported CUDA LunaTP models use fused inference kernels by default in ASE and in both single- and multi-rank ML-IAP.
 - Compatible radial MLPs in ASE and ML-IAP use cubic Hermite interpolation on a 0.002 Å grid by default. Interpolation is independent of the tensor-product backend and fusion.
 - `SEVENN_MLIAP_MEMORY_REPORT=1` reports peak Torch GPU memory. `SEVENN_CUDA_MEMORY_FRACTION` limits per-process allocation.
+- Support JET (`enable_jet`, [jet_mlip](https://github.com/yanselmo-jk/jet-mlips)) for LAMMPS Torch: `sevenn get_model --enable_jet`, `sevenn patch_lammps --jet`, new `pair_style jet/e3gnn` (one CUDA graph per step, GPU neighbor and edge lists, several MPI ranks). `e3gnn` is unchanged.
 
 ### Changed
 - The default dtype of the rescale layer is changed to double precision. Use the `SEVENN_SHIFT_SCALE_DTYPE` environment variable for backward single-precision compatibility.

@@ -385,12 +385,41 @@ def patch_lunatp(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
     return layers
 
 
+def patch_jet(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
+    if not config.get(KEY.USE_JET, False):
+        return layers
+
+    # raises ImportError if jet_mlip is not available, no fallback to e3nn
+    import sevenn.nn.jet_helper as jet_helper
+
+    # every (parallel) segment has its own 'edge_embedding' in front
+    edge_embedding = layers['edge_embedding']
+    updates = {'edge_embedding': jet_helper.patch_edge_embedding(edge_embedding)}
+    for k, module in layers.items():
+        if isinstance(module, IrrepsConvolution):
+            t = k.split('_')[0]  # '{t}_convolution'
+            live_irreps = layers[f'{t}_self_interaction_2'].irreps_out
+            updates[k] = jet_helper.patch_convolution(
+                module, live_irreps, edge_embedding,
+                int(config.get(KEY.JET_RADIAL_TABLE, 0)),
+                str(config.get(KEY.JET_EXACT_BACKWARD, 'split')),
+                int(t),  # block index: indexes jet_layer_nout (halo pruning)
+            )
+        elif (glue := jet_helper.patch_glue(module)) is not None:
+            # self-connections, linears, gates: jet_mlip ops in eval mode
+            updates[k] = glue
+
+    layers.update(updates)
+    return layers
+
+
 def patch_modules(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
     layers = patch_modality(layers, config)
     layers = patch_cue(layers, config)
     layers = patch_flash_tp(layers, config)
     layers = patch_oeq(layers, config)
     layers = patch_lunatp(layers, config)
+    layers = patch_jet(layers, config)
     return layers
 
 

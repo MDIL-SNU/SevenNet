@@ -70,6 +70,20 @@ def add_args(parser):
         action='store_true',
     )
     ag.add_argument(
+        '-jet',
+        '--enable_jet',
+        help='use jet (jet_mlip). LAMMPS must be specially compiled.',
+        action='store_true',
+    )
+    ag.add_argument(
+        '--exact_backward',
+        help='jet only, exact radial MLP (--disable_radial_table): split '
+        '(two backward kernels, a transient E x 64 fp32 buffer) or '
+        'recompute (one kernel, no buffer).',
+        choices=['split', 'recompute'],
+        default='split',
+    )
+    ag.add_argument(
         '-mliap',
         '--use_mliap',
         help='Use LAMMPS ML-IAP interface.',
@@ -110,22 +124,28 @@ def run(args):
     use_cueq = args.enable_cueq
     use_oeq = args.enable_oeq
     use_lunatp = args.enable_lunatp
+    use_jet = args.enable_jet
     use_mliap = args.use_mliap
     cuda_graph = args.cuda_graph
     ghost_folding = args.ghost_folding
     radial_table = args.radial_table
     fused = args.fused
+    # jet tabulates the radial MLP in its own kernel: these two also apply to it
+    jet_options = () if use_jet else (radial_table, args.radial_knots)
     mliap_options = any(
         value is not None for value in (
-            cuda_graph, ghost_folding, fused, radial_table,
-            args.radial_knots, args.radial_r_min,
+            cuda_graph, ghost_folding, fused, args.radial_r_min, *jet_options,
         )
     )
+    if args.exact_backward != 'split' and not use_jet:
+        raise ValueError('--exact_backward requires --enable_jet.')
+    # jet: grid points (True: jet_mlip's default), 0 = exact radial MLP
+    jet_table = 0 if radial_table is False else (args.radial_knots or True)
 
     if args.compact_checkpoint:
         if any((
             get_parallel, modal, use_flash, use_cueq, use_oeq, use_lunatp,
-            use_mliap, mliap_options,
+            use_jet, use_mliap, mliap_options,
         )):
             raise ValueError(
                 '--compact_checkpoint writes a backend-independent .pth'
@@ -161,6 +181,15 @@ def run(args):
         if not is_lunatp_available():
             raise ImportError('LunaTP not installed or no GPU found.')
 
+    if use_jet:
+        from sevenn.nn.jet_helper import is_jet_available
+
+        if not is_jet_available():
+            raise ImportError('jet (jet_mlip) is not installed.')
+
+    if use_jet and use_mliap:
+        raise ValueError('jet is only supported in LAMMPS Torch interface.')
+
     if use_cueq and not use_mliap:
         raise ValueError('cuEquivariance is only supported in ML-IAP interface.')
 
@@ -194,10 +223,14 @@ def run(args):
     if not use_mliap:
         from sevenn.scripts.deploy import deploy, deploy_parallel
 
+        kwargs = dict(
+            use_flash=use_flash, use_oeq=use_oeq, use_jet=use_jet,
+            radial_table=jet_table, exact_backward=args.exact_backward,
+        )
         if get_serial:
-            deploy(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy(checkpoint_path, output_prefix, modal, **kwargs)
         else:
-            deploy_parallel(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy_parallel(checkpoint_path, output_prefix, modal, **kwargs)
     else:
         from sevenn import mliap
 
