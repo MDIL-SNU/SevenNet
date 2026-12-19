@@ -471,7 +471,7 @@ def test_auto_precompile_runs_once(tmp_path, monkeypatch, capsys):
     popen.return_value.wait.return_value = 0
     monkeypatch.setattr(helper.subprocess, 'Popen', popen)
     monkeypatch.setattr(
-        helper._lunaeq_jit, 'compiler_identity', Mock(return_value=())
+        helper.kernels, '_compiler_identity', Mock(return_value=('cc', '1.0'))
     )
     monkeypatch.setenv('LUNAEQ_CACHE_DIR', str(tmp_path))
     monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '3')
@@ -490,6 +490,9 @@ def test_auto_precompile_runs_once(tmp_path, monkeypatch, capsys):
     helper.precompile_species_width(cfg, 1)
     assert popen.call_count == after_width
     monkeypatch.setenv('LD_LIBRARY_PATH', '/opt/another-env')
+    helper.auto_precompile(cfg)
+    assert popen.call_count == after_width
+    monkeypatch.setenv('CPATH', '/opt/another-env/include')
     helper.auto_precompile(cfg)
     assert popen.call_count == after_width + 3
     monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '0')

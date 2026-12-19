@@ -5,9 +5,7 @@ import json
 import os
 import subprocess
 import sys
-import sysconfig
 import tempfile
-import threading
 import warnings
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,7 +29,6 @@ from .self_connection import SelfConnectionIntro, SelfConnectionLinearIntro
 _WORKERS_ENV = 'SEVENNET_LUNATP_PRECOMPILE_WORKERS'
 PREPARED_GRAPH_KEY = '_lunatp_prepared_graph'
 _SHARED_GRAPH_KEY = '_lunatp_graph'
-_GRAPH_BUILD_LOCK = threading.Lock()
 
 try:
     from LunaEquivariance import (
@@ -39,60 +36,14 @@ try:
         LunaEqLinear,
         TensorProduct,
         TensorProductConv,
-        make_graph,
     )
-    from LunaEquivariance.utils import jit as _lunaeq_jit
     from LunaEquivariance.utils.extension import (
         find_cutlass_include as _find_cutlass_include,
     )
-    from torch.utils import cpp_extension as _cpp_extension
 
-    class _DigestVersionedCppExtension:
-        """
-        torch.utils.cpp_extension for LunaEquivariance.utils.jit, with a kernel
-        library version equal to its build digest. Torch's version counts the
-        same-named libraries loaded before, so a process that loads kernels in
-        another order would compile them again.
-        """
+    from . import _lunaeq_compat, kernels
 
-        class JIT_EXTENSION_VERSIONER:
-            @staticmethod
-            def bump_version_if_changed(name, build_arguments, **_):
-                return int(build_arguments[0][0], 16)
-
-        @staticmethod
-        def _write_ninja_file_and_build_library(**kwargs):
-            build = _cpp_extension._write_ninja_file_and_build_library
-            sources = kwargs['sources']
-            if len(sources) == 2:
-                # The CUDA source already defines the bindings.
-                cpp = Path(sources[0])
-                if cpp.name == 'main.cpp' and cpp.read_text().strip() in (
-                    '', '#include <torch/extension.h>',
-                ):
-                    kwargs['sources'] = sources[1:]
-            cuda = Path(sources[-1])
-            if cuda.suffix != '.cu':
-                return build(**kwargs)
-            source = cuda.read_text()
-            lean_source = source.replace(
-                '#include <torch/extension.h>',
-                '#include <torch/types.h>\n#include <torch/csrc/utils/pybind.h>',
-            )
-            if lean_source == source:
-                return build(**kwargs)
-            cuda.write_text(lean_source)
-            try:
-                return build(**kwargs)
-            except RuntimeError:
-                cuda.write_text(source)
-                return build(**kwargs)
-
-        def __getattr__(self, attr):
-            return getattr(_cpp_extension, attr)
-
-    if 'JIT_EXTENSION_VERSIONER' in _lunaeq_jit.load_extension.__code__.co_names:
-        _lunaeq_jit.cpp_extension = _DigestVersionedCppExtension()
+    _lunaeq_compat.install()
 
     class LunaTPFullyConnectedTensorProduct(TensorProduct):
         """
@@ -118,8 +69,12 @@ try:
             return self._parameters['weight']
 
     _LUNATP_AVAILABLE = True
-except ImportError:
+    _UNAVAILABLE = ''
+except ImportError as e:
     _LUNATP_AVAILABLE = False
+    _UNAVAILABLE = str(e)
+    if e.__class__.__name__ == 'UnsupportedLunaEquivariance':
+        warnings.warn(f'LunaTP is disabled: {e}')
 
 
 def is_lunatp_available() -> bool:
@@ -130,24 +85,16 @@ def lunatp_needed(func):
     def wrapper(*args, **kwargs):
         if is_lunatp_available():
             return func(*args, **kwargs)
-        raise ImportError('LunaTP is not available (no GPU found or import fail)')
+        raise ImportError(
+            'LunaTP is not available (no GPU found or import fail'
+            + (f': {_UNAVAILABLE})' if _UNAVAILABLE else ')')
+        )
 
     return wrapper
 
 
 def _make_graph(edge_src, edge_dst, num_nodes, segment_edges=0):
-    with _GRAPH_BUILD_LOCK:
-        if not segment_edges:
-            return make_graph(edge_src, edge_dst, num_nodes)
-        import LunaEquivariance.lunatp.graph as luna_graph
-
-        # LunaEquivariance 0.3.0 reads the segment size from the module.
-        default = luna_graph._SOURCE_SEGMENT_EDGES
-        luna_graph._SOURCE_SEGMENT_EDGES = segment_edges
-        try:
-            return make_graph(edge_src, edge_dst, num_nodes)
-        finally:
-            luna_graph._SOURCE_SEGMENT_EDGES = default
+    return _lunaeq_compat.make_graph(edge_src, edge_dst, num_nodes, segment_edges)
 
 
 def prepare_graph(edge_index: torch.Tensor, num_nodes: int, segment_edges=0):
@@ -403,25 +350,23 @@ def _precompile_worker(config_path: str, rank: str, order: str):
     )
     for index in _claim_jobs(root, rank, len(jobs)):
         kind, spec = jobs[index]
-        if kind not in ('base', 'modal', 'species'):
-            _precompile_fused(layers, kind, spec)
-        else:
-            name, width = spec
-            current = patch_lunatp({name: layers[name]}, config)
-            if kind == 'modal':
-                target = _folded_modal_linear(current[name])
-            elif kind == 'species':
-                target = _self_connection_for_species(current[name], width)
+        with kernels.collect(defer=False) as requests:
+            if kind not in ('base', 'modal', 'species'):
+                _precompile_fused(layers, kind, spec)
             else:
-                _instantiate_modules(current)
-                target = current[name]
-            for module in target.to(device).modules():
-                if isinstance(module, luna_types):
-                    _run_once(module, device, dtype, order)
-        libraries.update(
-            mod.__file__ for mod in _lunaeq_jit.MODULES.values()
-            if getattr(mod, '__file__', None)
-        )
+                name, width = spec
+                current = patch_lunatp({name: layers[name]}, config)
+                if kind == 'modal':
+                    target = _folded_modal_linear(current[name])
+                elif kind == 'species':
+                    target = _self_connection_for_species(current[name], width)
+                else:
+                    _instantiate_modules(current)
+                    target = current[name]
+                for module in target.to(device).modules():
+                    if isinstance(module, luna_types):
+                        _run_once(module, device, dtype, order)
+        libraries.update(str(plan.library) for plan in requests)
         pending = manifest.with_suffix('.tmp')
         pending.write_text(json.dumps(sorted(libraries)))
         pending.replace(manifest)
@@ -533,11 +478,6 @@ def _precompile_fused(layers, kind, spec):
 def _precompile_marker(config: dict, order: int) -> str:
     from importlib.metadata import PackageNotFoundError, version
 
-    root = os.environ.get('LUNAEQ_CACHE_DIR') or os.path.join(
-        os.environ.get('TORCH_EXTENSIONS_DIR')
-        or _cpp_extension.get_default_build_root(),
-        'lunaeq',
-    )
     defaults = DEFAULT_E3_EQUIVARIANT_MODEL_CONFIG
     model_keys = defaults.keys() | MODEL_CONFIG_CONDITION.keys() | {
         KEY.MODEL_TYPE, KEY.DTYPE, KEY.NUM_SPECIES,
@@ -550,22 +490,6 @@ def _precompile_marker(config: dict, order: int) -> str:
     if not model[KEY.DROP_UNUSED_TP_IRREPS]:
         del model[KEY.DROP_UNUSED_TP_IRREPS]
 
-    cuda_home = _cpp_extension.CUDA_HOME
-    nvcc = os.path.join(cuda_home, 'bin', 'nvcc') if cuda_home else 'nvcc'
-    compilers = (
-        _cpp_extension.get_cxx_compiler(),
-        os.environ.get('PYTORCH_NVCC', nvcc),
-        os.environ.get('CC'),
-    )
-    toolchain = []
-    for compiler in filter(None, compilers):
-        try:
-            toolchain.append(
-                _lunaeq_jit.compiler_identity(compiler, os.environ.get('PATH', ''))
-            )
-        except (RuntimeError, OSError, subprocess.SubprocessError):
-            toolchain.append((compiler, None))
-
     cutlass = None
     try:
         include = _find_cutlass_include()
@@ -575,35 +499,19 @@ def _precompile_marker(config: dict, order: int) -> str:
         header = include / 'cutlass' / 'version.h'
         cutlass = (str(include), header.read_text() if header.is_file() else None)
 
-    # Keep the build environment in sync with LunaEquivariance 0.3.0's JIT key.
-    build_env = (
-        'CC', 'NVCC_CCBIN', 'NVCC_PREPEND_FLAGS', 'NVCC_APPEND_FLAGS',
-        'CPATH', 'CPLUS_INCLUDE_PATH', 'LIBRARY_PATH', 'LD_LIBRARY_PATH',
-        'PYTORCH_NVCC', 'TORCH_CUDA_ARCH_LIST',
-    )
     key = [
-        4 if order == 1 else 3,
+        5 if order == 1 else 4,
         model,
         order,
-        torch.__version__,
-        torch.version.cuda,
-        torch.__file__,
-        torch._C._GLIBCXX_USE_CXX11_ABI,
         torch.get_default_dtype(),
-        sys.version,
-        sys.prefix,
-        sysconfig.get_config_var('SOABI'),
         version('e3nn'),
         version('LunaEquivariance'),
-        torch.cuda.get_device_capability(),
         [
             torch.cuda.get_device_capability(i)
             for i in range(torch.cuda.device_count())
         ],
-        cuda_home,
-        toolchain,
         cutlass,
-        {name: os.environ.get(name, '') for name in build_env},
+        kernels.environment(),
     ]
     if order == 1:
         cupy_versions = []
@@ -622,7 +530,7 @@ def _precompile_marker(config: dict, order: int) -> str:
     digest = hashlib.sha256(
         json.dumps(key, sort_keys=True, default=str).encode()
     ).hexdigest()[:24]
-    return os.path.join(os.path.expanduser(root), 'sevenn_precompiled', digest)
+    return str(kernels.cache_root() / 'sevenn_precompiled' / digest)
 
 
 def _read_precompiled(marker):

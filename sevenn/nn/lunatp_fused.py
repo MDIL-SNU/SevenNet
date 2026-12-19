@@ -20,6 +20,7 @@ from torch.autograd import forward_ad
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
 
+from . import kernels
 from .inference_specialization import prune_self_connection
 from .linear import IrrepsLinear
 from .lunatp_helper import LunaTPSharedGraphConvolution, prepare_graph
@@ -322,26 +323,29 @@ def backward_source(op, hermite: bool = False, tune=None):
     return (src, *flags)
 
 
-def _load_cuda(name: str, source: str, *, fast_math=False):
+def _cuda_spec(name: str, source: str, *, fast_math=False) -> kernels.KernelSpec:
     from LunaEquivariance.utils.extension import BINDING_CFLAGS
-    from LunaEquivariance.utils.jit import load_extension
 
     source = source.replace(
         '#include <torch/extension.h>',
         '#include <torch/types.h>\n#include <torch/csrc/utils/pybind.h>',
     )
-    flags = ['-O3', *BINDING_CFLAGS]
-    return load_extension(
-        name, cuda_sources=source, extra_cflags=flags,
-        extra_cuda_cflags=flags + (['--use_fast_math'] if fast_math else []),
-        no_implicit_headers=True,
+    flags = ('-O3', *BINDING_CFLAGS)
+    return kernels.KernelSpec(
+        name, cuda_source=source, cflags=flags,
+        cuda_cflags=flags + (('--use_fast_math',) if fast_math else ()),
     )
+
+
+def _load_cuda(name: str, source: str, *, fast_math=False, setup=None):
+    return kernels.load(_cuda_spec(name, source, fast_math=fast_math), setup)
 
 
 def _load_fused_conv(op, stage, hermite, *, wide=False):
     from LunaEquivariance.utils.indexing import name_cuda_kernels
     from LunaEquivariance.utils.streams import (
         bind_stream_pool_source,
+        get_stream_pool,
         install_stream_pool,
     )
 
@@ -365,8 +369,9 @@ def _load_fused_conv(op, stage, hermite, *, wide=False):
         'using WeightIndex = uint32_t;\n'
         + source
     )
-    ext = _load_cuda(name, source, fast_math=True)
-    install_stream_pool(ext)
+    if '.def("set_stream_pool"' in source:
+        get_stream_pool()
+    ext = _load_cuda(name, source, fast_math=True, setup=install_stream_pool)
     return ext, flags
 
 
