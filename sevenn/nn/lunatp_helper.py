@@ -74,12 +74,12 @@ try:
     _UNAVAILABLE = ''
 except ImportError as e:
     _LUNATP_AVAILABLE = False
-    _UNAVAILABLE = str(e)
-    if e.__class__.__name__ == 'UnsupportedLunaEquivariance':
-        warnings.warn(f'LunaTP is disabled: {e}')
+    _UNAVAILABLE = '' if isinstance(e, ModuleNotFoundError) else str(e)
 
 
 def is_lunatp_available() -> bool:
+    if _UNAVAILABLE:
+        warnings.warn(f'LunaTP is disabled: {_UNAVAILABLE}')
     return _LUNATP_AVAILABLE and torch.cuda.is_available()
 
 
@@ -502,12 +502,16 @@ def precompile(
                 model = load_checkpoint(model).config
             _precompile_model(model, order, jobs, skip_done)
     except (RuntimeError, OSError) as error:
-        warnings.warn(
-            f'LunaTP precompile failed; the kernels left build at the first '
-            f'call.\n{error}'
-        )
+        warn_not_built(error)
         return False
     return True
+
+
+def warn_not_built(error: Exception) -> None:
+    warnings.warn(
+        f'LunaTP precompile failed; the kernels left build at the first '
+        f'call.\n{error}'
+    )
 
 
 def _auto_jobs():
@@ -532,12 +536,9 @@ def auto_precompile(config: dict) -> None:
 def auto_precompile_modules(modules, plans, device: torch.device) -> None:
     """precompile_modules with the settings of auto_precompile."""
     enabled, jobs = _auto_jobs()
-    if not enabled or device.type != 'cuda' or not is_lunatp_available():
+    if not enabled or device.type != 'cuda' or not _LUNATP_AVAILABLE:
         return
     try:
         precompile_modules(modules, jobs=jobs, plans=plans, device=device)
     except (RuntimeError, OSError) as error:
-        warnings.warn(
-            f'LunaTP precompile failed; the kernels left build at the first '
-            f'call.\n{error}'
-        )
+        warn_not_built(error)

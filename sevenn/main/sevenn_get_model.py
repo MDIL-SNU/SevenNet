@@ -95,6 +95,10 @@ def add_args(parser):
         '--radial_r_min', type=float,
         help=f'First knot in angstroms (default: {DEFAULT_RADIAL_TABLE_R_MIN:.2f}).',
     )
+    ag.add_argument(
+        '--species_widths', nargs='+', type=int, default=(),
+        help='Build the LunaTP kernels for runs with these numbers of elements.',
+    )
 
 
 def run(args):
@@ -123,7 +127,7 @@ def run(args):
     if args.compact_checkpoint:
         if any((
             get_parallel, modal, use_flash, use_cueq, use_oeq, use_lunatp,
-            use_mliap, mliap_options,
+            use_mliap, mliap_options, args.species_widths,
         )):
             raise ValueError(
                 '--compact_checkpoint writes a backend-independent .pth'
@@ -169,6 +173,8 @@ def run(args):
         raise ValueError('These acceleration options require --use_mliap.')
     if fused and not use_lunatp:
         raise ValueError('fused needs LunaTP (--enable_lunatp).')
+    if args.species_widths and not (use_mliap and use_lunatp):
+        raise ValueError('species_widths needs --use_mliap and --enable_lunatp.')
 
     if use_mliap and get_parallel:
         raise ValueError(
@@ -220,6 +226,8 @@ def run(args):
             radial_knots=args.radial_knots,
             radial_r_min=args.radial_r_min,
         )
+        if use_lunatp:
+            mliap_module.precompile(args.species_widths)
         torch.save(mliap_module, output_prefix)
 
 

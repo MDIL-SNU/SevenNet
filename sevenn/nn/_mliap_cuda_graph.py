@@ -18,6 +18,7 @@ import torch
 from torch import nn
 
 import sevenn._keys as KEY
+from sevenn.nn import kernels
 from sevenn.nn.lunatp_helper import (
     PREPARED_GRAPH_KEY,
     LunaTPConvolution,
@@ -226,13 +227,11 @@ class MLIAPCudaGraph:
         prepared.add_invalidation_listener(self.invalidate)
         # the step bookkeeping as one kernel (built by LunaEquivariance's JIT)
         self._prep = None
-        if self._lunatp and device.type == 'cuda' and (
+        self._use_prep = self._lunatp and device.type == 'cuda' and (
             os.getenv('SEVENN_MLIAP_GRAPH_PREP', '1') != '0'
-        ):
-            try:
-                self._prep = _load_prep_kernel()
-            except (ImportError, OSError, RuntimeError) as e:
-                warnings.warn(f'ML-IAP step kernel not built: {e}')
+        )
+        if self._use_prep and kernels.deferring():
+            _load_prep_kernel()
 
     def _tick(self, phase: str, since: float) -> float:
         if self._times is None:
@@ -258,6 +257,12 @@ class MLIAPCudaGraph:
         fills entry['cand'], returns [foreign, changed, unseen, reorder] (one
         host sync), or None if the kernel does not apply.
         """
+        if self._use_prep and self._prep is None:
+            try:
+                self._prep = _load_prep_kernel()
+            except (ImportError, OSError, RuntimeError) as e:
+                warnings.warn(f'ML-IAP step kernel not built: {e}')
+                self._use_prep = False
         if self._prep is None:
             return None
         dev = self.device

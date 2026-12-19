@@ -1,6 +1,5 @@
 import _thread
 import shutil
-import sys
 import threading
 import time
 

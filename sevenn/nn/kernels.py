@@ -118,10 +118,6 @@ class Requests:
     def __len__(self) -> int:
         return len(self._plans)
 
-    @property
-    def digests(self) -> set[str]:
-        return set(self._plans)
-
     def missing(self) -> list[Plan]:
         return [plan for plan in self if not plan.is_built()]
 

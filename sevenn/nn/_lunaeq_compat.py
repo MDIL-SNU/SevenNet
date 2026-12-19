@@ -112,6 +112,14 @@ def _deferrable(loader):
     return load
 
 
+def check_version(installed: str) -> None:
+    if installed.split('+')[0] not in SUPPORTED_VERSIONS:
+        raise UnsupportedLunaEquivariance(
+            f'LunaEquivariance {installed} is installed, but SevenNet supports '
+            f'only {", ".join(SUPPORTED_VERSIONS)} (see sevenn/nn/_lunaeq_compat.py)'
+        )
+
+
 def install() -> None:
     """Route the kernels of LunaEquivariance through sevenn.nn.kernels."""
     from LunaEquivariance.utils import extension, jit
@@ -119,12 +127,7 @@ def install() -> None:
     original = jit.load_extension
     if original is load_extension:
         return
-    installed = version('LunaEquivariance')
-    if installed not in SUPPORTED_VERSIONS:
-        raise UnsupportedLunaEquivariance(
-            f'LunaEquivariance {installed} is installed, but SevenNet supports '
-            f'only {", ".join(SUPPORTED_VERSIONS)} (see sevenn/nn/_lunaeq_compat.py)'
-        )
+    check_version(version('LunaEquivariance'))
     replaced = {original: load_extension}
     expected = {original: _LOAD_EXTENSION_PARAMETERS}
     for loader in (extension.load_tp_extension, extension.load_cuda_extension):

@@ -1,5 +1,7 @@
+import argparse
 import copy
 import pickle
+import warnings
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -18,7 +20,8 @@ from _mliap_fixture import (
 )
 
 from sevenn.calculator import SevenNetCalculator
-from sevenn.nn import lunatp_helper
+from sevenn.main import sevenn_get_model
+from sevenn.nn import _lunaeq_compat, lunatp_helper
 from sevenn.nn._mliap_ghost_folding import GhostFolding, is_single_rank
 from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.nn.lunatp_helper import is_lunatp_available
@@ -167,10 +170,48 @@ def test_single_rank_decision(monkeypatch):
 
 def test_cpu_model_builds_no_cuda_kernels(tmp_path, monkeypatch):
     precompile = Mock()
-    monkeypatch.setattr(lunatp_helper, 'is_lunatp_available', lambda: True)
+    monkeypatch.setattr(lunatp_helper, '_LUNATP_AVAILABLE', True)
     monkeypatch.setattr(lunatp_helper, 'precompile_modules', precompile)
     prepare_inference(str(save_checkpoint(tmp_path / 'cp.pth')), device='cpu')
     assert not precompile.called
+
+
+def test_deploy_survives_a_failed_build(tmp_path, ranks, monkeypatch):
+    potential = _wrapper(save_checkpoint(tmp_path / 'cp.pth'))
+    monkeypatch.setattr(potential, '_prepare', Mock(side_effect=RuntimeError('no')))
+    with pytest.warns(UserWarning, match='precompile failed'):
+        potential.precompile()
+
+
+def test_deploy_checks_species_widths_first(tmp_path, monkeypatch):
+    path, output = save_checkpoint(tmp_path / 'cp.pth'), tmp_path / 'out.pt'
+    prepared = prepare_inference(str(path), device='cpu')
+    wrapper = type(_wrapper(path))
+    monkeypatch.setattr(wrapper, '_prepare', lambda *args: (prepared,))
+    monkeypatch.setattr(lunatp_helper, 'is_lunatp_available', lambda: True)
+    parser = argparse.ArgumentParser()
+    sevenn_get_model.add_args(parser)
+    with pytest.raises(ValueError, match='species widths'):
+        sevenn_get_model.run(parser.parse_args([
+            str(path), '--use_mliap', '--enable_lunatp', '--species_widths', '99',
+            '--output_prefix', str(output),
+        ]))
+    assert not output.exists()
+
+
+def test_unsupported_lunatp_warns_only_on_request(tmp_path, monkeypatch):
+    _lunaeq_compat.check_version('0.3.0+cu128')
+    with pytest.raises(ImportError, match='supports only') as error:
+        _lunaeq_compat.check_version('0.4.0')
+    monkeypatch.setattr(lunatp_helper, '_LUNATP_AVAILABLE', False)
+    monkeypatch.setattr(lunatp_helper, '_UNAVAILABLE', str(error.value))
+    path = str(save_checkpoint(tmp_path / 'cp.pth'))
+    with warnings.catch_warnings():
+        warnings.filterwarnings('error', message='LunaTP is disabled')
+        SevenNetCalculator(path, device='cpu')
+    with pytest.warns(UserWarning, match='LunaTP is disabled'):
+        with pytest.raises(ImportError):
+            SevenNetCalculator(path, device='cpu', enable_lunatp=True)
 
 
 def test_ghost_folding_transform():
@@ -279,3 +320,38 @@ def test_prepare_calls_no_kernel(tmp_path, monkeypatch, fused):
     )
     assert bool(prepared.fused) == (fused is None)
     assert not list(cache.rglob('*.so'))
+
+
+@pytest.mark.skipif(not is_lunatp_available(), reason='needs CUDA and LunaTP')
+def test_mliap_precompile_covers_a_run(tmp_path, ranks, monkeypatch):
+    from sevenn.nn import kernels
+
+    monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '2')
+    path = save_checkpoint(tmp_path / 'cp.pth')
+    atoms = atoms_with_ghosts()
+    three_species = atoms[atoms.numbers != 1]
+
+    ranks(1)
+    with kernels.collect(defer=False) as built:
+        _wrapper(path, use_lunatp=True).precompile(species_widths=(3, 4))
+    assert not built.missing()
+    assert 'sevenn_mliap_prep' in {plan.spec.name for plan in built}
+
+    for count in (1, 2):
+        ranks(count)
+        model = _wrapper(path, use_lunatp=True)
+        with kernels.collect(defer=False) as used:
+            for structure in (three_species, moved(three_species, 2), atoms):
+                if count > 1:
+                    structure = structure.copy()
+                    structure.pbc = False
+                lmp = _fake_data(structure, 'cuda')
+                lmp.reverse_exchange = lambda send, recv, width: recv.copy_(send)
+                model.compute_forces(lmp)
+        assert (model.graph is not None) == (count == 1)
+        assert len(used) > 10
+        missed = sorted(
+            plan.spec.name for plan in used
+            if plan.digest not in {item.digest for item in built}
+        )
+        assert not missed, f'kernels requested by the run only: {missed}'

@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 - Dataset type: `aselmdb`, `custom`
 - SevenNet-Nano checkpoints for `7net-nano-4.5`, `7net-nano-5.0`, `7net-nano-5.5`, and `7net-nano-6.0`
 - Support LunaTP (`enable_lunatp`, LunaEquivariance 0.3.0). LAMMPS through ML-IAP only.
-- LunaTP kernels compile in parallel before the first calculation (`SEVENNET_LUNATP_PRECOMPILE_WORKERS`, `0` to turn off). A calculator or ML-IAP potential builds the kernels of its own options. Kernels built with `python` are reused by LAMMPS.
+- LunaTP kernels compile in parallel before the first calculation (`SEVENNET_LUNATP_PRECOMPILE_WORKERS`, `0` to turn off). A calculator or ML-IAP potential builds the kernels of its own options, and `sevenn get_model --use_mliap --enable_lunatp` those of the deployed potential (`--species_widths` for the numbers of elements of the runs). Kernels built with `python` are reused by LAMMPS.
 - Hybrid Muon optimizer (`optimizer: muon`): Muon for e3nn linear and radial weight matrices, auxiliary Adam for the rest
 - CUDA Graph replay defaults on for compatible CUDA runs in ASE and single-rank ML-IAP. FlashTP uses eager execution.
 - Supported CUDA LunaTP models use fused inference kernels by default in ASE and in both single- and multi-rank ML-IAP.

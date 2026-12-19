@@ -152,6 +152,7 @@ FlashTP always uses eager execution.
 | `--disable_radial_table` | Evaluate the original radial MLP |
 | `--radial_knots` | Set the number of Hermite knots (default grid spacing is 0.002 Å) |
 | `--radial_r_min` | Set the first knot in Å (0 by default) |
+| `--species_widths` | With LunaTP, also compile the kernels for runs with these numbers of elements |
 
 Existing deployed potentials keep their
 saved options, except a saved ghost folding choice, which is ignored. To
@@ -167,6 +168,12 @@ them stops with an error about a ghost atom owned by another rank: export
 ```bash
 sevenn get_model {pretrained_name or checkpoint_path} --use_mliap --enable_lunatp
 ```
+
+With LunaTP, deployment compiles the kernels of the potential (see
+[kernel compilation](./accelerator.md#kernel-compilation)), so that LAMMPS
+finds them in the cache. Without `--species_widths` these are the kernels for
+all elements of the model, and a run with fewer elements of a model with
+tensor-product self-connections compiles its narrower kernels at the first step.
 
 ### Single-GPU MD
 Below is an example snippet of a LAMMPS script for using SevenNet models with ML-IAP:

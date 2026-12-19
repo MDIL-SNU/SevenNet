@@ -20,12 +20,14 @@ except ModuleNotFoundError:
 
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
+from sevenn.nn import kernels, lunatp_helper
 from sevenn.nn._ghost_exchange import MLIAPGhostExchangeModule
 from sevenn.nn._mliap_ghost_folding import GhostFolding, is_single_rank
 from sevenn.nn.inference_prepare import (
     InferenceOptions,
     PreparedModel,
     prepare_inference,
+    species_modules,
 )
 from sevenn.util import load_checkpoint, pretrained_name_to_path
 
@@ -224,6 +226,37 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
 
             atexit.register(report)
 
+    def _prepare(self, single_rank: bool):
+        options = InferenceOptions.from_mliap(self)
+        prepared = prepare_inference(
+            self.cp, options, self.device, force_output=False,
+        )
+        folding = graph = None
+        if single_rank:
+            folding = GhostFolding(self.device)
+            if prepared.cuda_graph:
+                from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
+
+                graph = MLIAPCudaGraph(prepared, folding)
+        else:
+            apply_ghost_exchange(prepared)
+        return prepared, folding, graph
+
+    def precompile(self, species_widths=()) -> None:
+        """Build the kernels of this potential for one and for several ranks."""
+        modules: list[nn.Module] = []
+        try:
+            with lunatp_helper.no_auto_precompile(), kernels.collect() as requests:
+                for single_rank in (True, False):
+                    prepared = self._prepare(single_rank)[0]
+                    modules += species_modules(prepared, species_widths)
+        except (RuntimeError, OSError) as error:
+            lunatp_helper.warn_not_built(error)
+            return
+        lunatp_helper.auto_precompile_modules(
+            modules, plans=requests, device=self.device
+        )
+
     def _initialize(self, lmp_data) -> None:
         elems = lmp_data.elems
         if elems is not None:
@@ -232,23 +265,15 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         options = InferenceOptions.from_mliap(self)
         print('[INFO] Lazy initializing SevenNet model...', flush=True)
         print(f'[INFO] cueq={options.enable_cueq}, flashTP={options.enable_flash}, oeq={options.enable_oeq}, lunatp={options.enable_lunatp}', flush=True)  # noqa: E501
-        prepared = prepare_inference(
-            self.cp, options, self.device, force_output=False,
-        )
+        with lunatp_helper.no_auto_precompile(), kernels.collect() as requests:
+            prepared, self._folding, self.graph = self._prepare(self._single_rank)
+        prepared.precompile(requests)
         for line in prepared.summary():
             print(f'[INFO] {line}', flush=True)
-
-        self.graph = self._folding = None
         if self._single_rank:
-            self._folding = GhostFolding(self.device)
-            if prepared.cuda_graph:
-                from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
-
-                self.graph = MLIAPCudaGraph(prepared, self._folding)
             mode = 'eager' if self.graph is None else 'CUDA Graph replay'
             print(f'[INFO] SevenNet ML-IAP {mode} on one rank', flush=True)
         else:
-            apply_ghost_exchange(prepared)
             print('[INFO] SevenNet ML-IAP ghost exchange on MPI ranks', flush=True)
         self.prepared = prepared
         self.model = prepared.model

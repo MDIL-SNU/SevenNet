@@ -143,11 +143,13 @@ sevenn lunatp_precompile 7net-omni --train   # also the kernels for training wit
 ```
 `--max_workers` sets the number of compilers. `--wide` also builds the fused kernels with 64-bit offsets, which are otherwise compiled when a system needs them.
 
+`sevenn get_model --use_mliap --enable_lunatp` compiles the kernels of the deployed potential, with its options, for one and for several MPI ranks.
+
 For tensor-product self-connections, fused inference builds kernels in parallel
 the first time it sees a new number of species. Later calculations reuse those
-kernels for any combination of the same size. Use `--species_widths 3 6` to
-prepare widths ahead of simulation or `--all_species_widths` to prepare all of
-them.
+kernels for any combination of the same size. Use `--species_widths 3 6` with
+either command to prepare widths ahead of simulation, or `--all_species_widths`
+with `sevenn lunatp_precompile` to prepare all of them.
 
 ### Fused inference and radial interpolation
 
