@@ -18,6 +18,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - ASE, ML-IAP, TorchSim and ALCHEMI prepare models for inference through `sevenn.nn.inference_prepare`, with the same options and defaults.
+- ML-IAP ghost handling follows the number of MPI ranks. One rank always folds ghost atoms onto their local owners, now also on CPU, and several ranks always exchange ghost features. `--ghost_folding`, `--disable_ghost_folding`, `SEVENN_MLIAP_GHOST_FOLDING` and `SEVENN_MLIAP_FOLD_EAGER` are removed, and a `use_ghost_folding` saved in a potential is ignored.
+- A single-rank ML-IAP run that meets a ghost atom of another rank raises an error instead of switching to ghost exchange.
 - On CUDA with CuPy installed, ASE evaluates standalone radial tables with the CuPy kernel that ML-IAP uses.
 - `fused=True` warns in ASE when no convolution is covered, and an unsupported `--fused` potential warns in ML-IAP instead of being ignored silently.
 - The default dtype of the rescale layer is changed to double precision. Use the `SEVENN_SHIFT_SCALE_DTYPE` environment variable for backward single-precision compatibility.

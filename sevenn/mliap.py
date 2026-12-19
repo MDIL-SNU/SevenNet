@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from typing import Any
 
 import torch
@@ -20,20 +21,13 @@ except ModuleNotFoundError:
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
 from sevenn.nn._ghost_exchange import MLIAPGhostExchangeModule
+from sevenn.nn._mliap_ghost_folding import GhostFolding, is_single_rank
 from sevenn.nn.inference_prepare import (
     InferenceOptions,
     PreparedModel,
     prepare_inference,
 )
 from sevenn.util import load_checkpoint, pretrained_name_to_path
-
-
-def _runtime_flag(value, env, default=False):
-    override = os.getenv(env)
-    if override in ('0', '1'):
-        return override == '1'
-    return default if value is None else value
-
 
 _ALL_ATOM_TYPES = '_mliap_all_atom_types'
 _LOCAL_ATOM_KEYS = (
@@ -175,13 +169,17 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         self.use_lunatp = kwargs.get('use_lunatp', False)
         self.modal = kwargs.get('modal', None)
         self.use_cuda_graph = kwargs.get('use_cuda_graph')
-        self.use_ghost_folding = kwargs.get('use_ghost_folding')
         self.use_radial_table = kwargs.get('use_radial_table')
         self.use_fused = kwargs.get('use_fused')
         self.radial_knots = kwargs.get('radial_knots')
         self.radial_r_min = kwargs.get('radial_r_min')
         if self.radial_r_min is None:
             self.radial_r_min = DEFAULT_RADIAL_TABLE_R_MIN
+        if kwargs.get('use_ghost_folding') is not None:
+            warnings.warn(
+                'use_ghost_folding is ignored: one MPI rank folds ghost atoms '
+                'and several ranks exchange ghost features'
+            )
         self.graph = None  # lazy init
 
         # extract configs
@@ -232,136 +230,111 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
 
             atexit.register(report)
 
-    def _prepare(self, ghost_exchange: bool) -> PreparedModel:
+    def _initialize(self, lmp_data) -> None:
+        elems = lmp_data.elems
+        if elems is not None:
+            self.device = torch.as_tensor(elems).device
         self._memory_options()
+        options = InferenceOptions.from_mliap(self)
+        print('[INFO] Lazy initializing SevenNet model...', flush=True)
+        print(f'[INFO] cueq={options.enable_cueq}, flashTP={options.enable_flash}, oeq={options.enable_oeq}, lunatp={options.enable_lunatp}', flush=True)  # noqa: E501
         prepared = prepare_inference(
-            self.cp, InferenceOptions.from_mliap(self), self.device,
-            force_output=False,
+            self.cp, options, self.device, force_output=False,
         )
         for line in prepared.summary():
             print(f'[INFO] {line}', flush=True)
-        if ghost_exchange:
+
+        self.graph = self._folding = None
+        if self._single_rank:
+            self._folding = GhostFolding(self.device)
+            if prepared.cuda_graph:
+                from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
+
+                self.graph = MLIAPCudaGraph(prepared, self._folding)
+            mode = 'eager' if self.graph is None else 'CUDA Graph replay'
+            print(f'[INFO] SevenNet ML-IAP {mode} on one rank', flush=True)
+        else:
             apply_ghost_exchange(prepared)
-        return prepared
-
-    def _ensure_model_initialized(self):
-        if self.model is not None:
-            return
-        print('[INFO] Lazy initializing SevenNet model...', flush=True)
-        print(f'[INFO] cueq={self.use_cueq}, flashTP={self.use_flash}, oeq={self.use_oeq}, lunatp={self.use_lunatp}', flush=True)  # noqa: E501
-        self.prepared = self._prepare(ghost_exchange=True)
-        self.model = self.prepared.model
-
-    def _build_serial_runtime(self, replay: bool):
-        from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
-
-        prepared = self._prepare(ghost_exchange=False)
-        runtime = MLIAPCudaGraph(
-            prepared, replay=replay and prepared.cuda_graph,
-        )
-        mode = 'eager' if runtime.eager_fold else 'CUDA Graph replay'
-        print(f'[INFO] SevenNet ML-IAP {mode} on one rank', flush=True)
-        return runtime
-
-    @staticmethod
-    def _is_single_rank() -> bool:
-        # Every rank must take the same ghost exchange path.
-        return all(
-            os.getenv(key, '1') == '1'
-            for key in (
-                'OMPI_COMM_WORLD_SIZE', 'PMI_SIZE', 'MV2_COMM_WORLD_SIZE',
-                'PMIX_UNIV_SIZE', 'SLURM_STEP_NUM_TASKS',
-            )
-        )
+            print('[INFO] SevenNet ML-IAP ghost exchange on MPI ranks', flush=True)
+        self.prepared = prepared
+        self.model = prepared.model
 
     def compute_forces(self, lmp_data):
-        nlocal = lmp_data.nlocal
         if not hasattr(self, '_single_rank'):
-            self._single_rank = self._is_single_rank()
-        if nlocal == 0 and self._single_rank:
+            self._single_rank = is_single_rank()
+        if lmp_data.nlocal == 0 and self._single_rank:
             lmp_data.energy = 0.0
             return
-        if not hasattr(self, '_cuda_single_rank'):
-            elems = lmp_data.elems
-            if elems is not None:
-                self.device = torch.as_tensor(elems).device
-            on_cuda = self.device.type == 'cuda'
-            self._cuda_single_rank = self._single_rank and on_cuda
-            fold_ghosts = self._cuda_single_rank and _runtime_flag(
-                getattr(self, 'use_ghost_folding', None),
-                'SEVENN_MLIAP_GHOST_FOLDING',
-                default=True,
-            )
-            self._unfolded_graph = None
-            if fold_ghosts:
-                self.graph = self._build_serial_runtime(replay=True)
-            elif self._cuda_single_rank:
-                self._ensure_model_initialized()
-                if self.prepared.cuda_graph and (
-                    os.getenv('SEVENN_MLIAP_FOLD_EAGER') != '1'
-                ):
-                    from sevenn.nn._mliap_segmented_graph import (
-                        SegmentedReplay,
-                    )
-                    self._unfolded_graph = SegmentedReplay()
-        if (runtime := getattr(self, 'graph', None)) is not None:
-            if runtime.compute(lmp_data):
-                return
-        self._ensure_model_initialized()  # lazy init
-        assert self.model, 'Model must be initialized'
+        if self.model is None:
+            self._initialize(lmp_data)
+        if self._folding is None:
+            self._compute_exchange(lmp_data)
+        elif self.graph is None or not self.graph.compute(lmp_data):
+            self._compute_folded(lmp_data)
 
-        ntotal = lmp_data.ntotal
+    def _compute_folded(self, lmp_data) -> None:
+        nlocal, dev = lmp_data.nlocal, self.device
         no_pairs = lmp_data.npairs == 0
-
-        # edge_vectors should be f32 in 7net
         if no_pairs:
-            edge_vectors = torch.zeros(
-                (0, 3), dtype=torch.float32, device=self.device
-            )
-            edge_index = torch.zeros(
-                (2, 0), dtype=torch.int64, device=self.device
-            )
+            edge_index = torch.zeros((2, 0), dtype=torch.int64, device=dev)
+            edge_vectors = torch.zeros((0, 3), dtype=torch.float32, device=dev)
         else:
+            edge_index = self._folding.edge_index(lmp_data)
+            # edge_vectors should be f32 in 7net
             edge_vectors = torch.as_tensor(
-                lmp_data.rij, dtype=torch.float32, device=self.device
+                lmp_data.rij, dtype=torch.float32, device=dev
             )
-            edge_index = torch.vstack(
-                [
-                    torch.as_tensor(
-                        lmp_data.pair_i, dtype=torch.int64, device=self.device
-                    ),
-                    torch.as_tensor(
-                        lmp_data.pair_j, dtype=torch.int64, device=self.device
-                    ),
-                ]
+        elems = torch.as_tensor(lmp_data.elems, device=dev)[:nlocal]
+        data = {
+            KEY.EDGE_IDX: edge_index,
+            KEY.EDGE_VEC: edge_vectors,
+            KEY.ATOMIC_NUMBERS: elems.to(torch.int64),
+            KEY.NUM_ATOMS: torch.tensor(nlocal, dtype=torch.int64, device=dev),
+        }
+        self._evaluate(lmp_data, data, no_pairs)
+
+    def _compute_exchange(self, lmp_data) -> None:
+        nlocal, ntotal, dev = lmp_data.nlocal, lmp_data.ntotal, self.device
+        no_pairs = lmp_data.npairs == 0
+        if no_pairs:
+            edge_index = torch.zeros((2, 0), dtype=torch.int64, device=dev)
+            edge_vectors = torch.zeros((0, 3), dtype=torch.float32, device=dev)
+        else:
+            edge_index = torch.vstack([
+                torch.as_tensor(lmp_data.pair_i, dtype=torch.int64, device=dev),
+                torch.as_tensor(lmp_data.pair_j, dtype=torch.int64, device=dev),
+            ])
+            edge_vectors = torch.as_tensor(
+                lmp_data.rij, dtype=torch.float32, device=dev
             )
-        edge_vectors.requires_grad_(True)
         elems = (
-            torch.as_tensor(lmp_data.elems, dtype=torch.int64, device=self.device)
-            if ntotal else torch.empty(0, dtype=torch.int64, device=self.device)
+            torch.as_tensor(lmp_data.elems, dtype=torch.int64, device=dev)
+            if ntotal else torch.empty(0, dtype=torch.int64, device=dev)
         )
-        self.prepared.on_species(elems)
-        num_atoms = torch.as_tensor(nlocal, dtype=torch.int64, device=self.device)
         data = {
             KEY.EDGE_IDX: edge_index,
             KEY.EDGE_VEC: edge_vectors,
             KEY.ATOMIC_NUMBERS: elems,
-            KEY.NUM_ATOMS: num_atoms,
+            KEY.NUM_ATOMS: torch.as_tensor(nlocal, dtype=torch.int64, device=dev),
             KEY.LAMMPS_DATA: lmp_data,
             KEY.USE_MLIAP: torch.as_tensor(True, dtype=torch.bool),
         }
-        if self.prepared.modal is not None:
-            data[KEY.DATA_MODALITY] = self.prepared.modal
         # Equal neighbor counts indicate that LAMMPS has no ghost centers.
         if self.prepared.fused and getattr(lmp_data, 'natomneigh', None) == getattr(
             lmp_data, 'nlistatoms', -1,
         ):
             data[KEY.MLIAP_OWNED_OUTPUT] = nlocal
+        self._evaluate(lmp_data, data, no_pairs)
 
-        unfolded_graph = getattr(self, '_unfolded_graph', None)
-        output = (
-            unfolded_graph(self.model, data) if unfolded_graph else self.model(data)
-        )
+    def _evaluate(self, lmp_data, data, no_pairs: bool) -> None:
+        nlocal = lmp_data.nlocal
+        prepared = self.prepared
+        edge_vectors = data[KEY.EDGE_VEC].requires_grad_(True)
+        prepared.on_species(data[KEY.ATOMIC_NUMBERS])
+        if prepared.modal is not None:
+            data[KEY.DATA_MODALITY] = prepared.modal
+
+        output = prepared.model(data)
         pred_atomic_energies = output[KEY.ATOMIC_ENERGY].view(-1)
         if pred_atomic_energies.numel() != nlocal:
             pred_atomic_energies = pred_atomic_energies[:nlocal]
@@ -372,7 +345,7 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
             allow_unused=True,
         )[0]
         if nlocal:
-            torch.as_tensor(lmp_data.eatoms).copy_(pred_atomic_energies)
+            torch.as_tensor(lmp_data.eatoms).copy_(pred_atomic_energies.detach())
         lmp_data.energy = pred_total_energy.detach()
         if no_pairs:
             return

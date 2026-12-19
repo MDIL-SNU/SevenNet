@@ -75,8 +75,9 @@ def prepared_model(path, modal=None, **options):
 
 def replay_graph(prepared):
     from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
+    from sevenn.nn._mliap_ghost_folding import GhostFolding
 
-    return MLIAPCudaGraph(prepared)
+    return MLIAPCudaGraph(prepared, GhostFolding(prepared.device))
 
 
 def compute_graph(graph, atoms, index_dtype=np.int32):
@@ -120,6 +121,9 @@ class FakeLmpData:
 
     def update_pair_forces_gpu(self, pair_forces):
         self.pair_forces = pair_forces[:self.npairs].detach().cpu().numpy()
+
+    def update_pair_forces(self, pair_forces):
+        self.pair_forces = np.asarray(pair_forces)[:self.npairs]
 
     def efs(self, atoms):
         i, j = self.pair_i, self.pair_j.astype(np.int64)

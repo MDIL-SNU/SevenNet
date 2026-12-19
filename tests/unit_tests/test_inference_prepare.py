@@ -6,13 +6,17 @@ import numpy as np
 import pytest
 import torch
 from _mliap_fixture import (
+    FakeLmpData,
     assert_efs,
     atoms_with_ghosts,
     evaluate,
+    moved,
+    reference,
     save_checkpoint,
 )
 
 from sevenn.calculator import SevenNetCalculator
+from sevenn.nn._mliap_ghost_folding import GhostFolding, is_single_rank
 from sevenn.nn.inference_prepare import (
     InferenceOptions,
     RadialStrategy,
@@ -23,12 +27,49 @@ from sevenn.nn.inference_prepare import (
     set_module,
     unregister_radial_strategy,
 )
+from sevenn.nn.lunatp_helper import is_lunatp_available
 from sevenn.nn.radial_table import RadialTable
 
+_RANK_VARIABLES = (
+    'OMPI_COMM_WORLD_SIZE', 'PMI_SIZE', 'MV2_COMM_WORLD_SIZE',
+    'PMIX_UNIV_SIZE', 'SLURM_STEP_NUM_TASKS',
+)
 _MLIAP_VARIABLES = (
     'SEVENN_MLIAP_FUSED', 'SEVENN_MLIAP_RADIAL_TABLE', 'SEVENN_MLIAP_CUDA_GRAPH',
     'SEVENN_MLIAP_FUSED_KNOTS', 'SEVENN_MLIAP_FUSED_FIRST',
 )
+
+
+@pytest.fixture
+def ranks(monkeypatch):
+    for name in _RANK_VARIABLES + _MLIAP_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    def set_ranks(count):
+        monkeypatch.setenv('OMPI_COMM_WORLD_SIZE', str(count))
+
+    return set_ranks
+
+
+def _wrapper(path, **options):
+    pytest.importorskip('lammps.mliap.mliap_unified_abc')
+    from sevenn.mliap import SevenNetMLIAPWrapper
+
+    return SevenNetMLIAPWrapper(str(path), **options)
+
+
+def _fake_data(atoms, device, **kwargs):
+    lmp = FakeLmpData(atoms, **kwargs)
+    if device == 'cuda':
+        lmp.elems = torch.as_tensor(lmp.elems, device='cuda')
+    return lmp
+
+
+def _module_types(model):
+    return {
+        name: type(get_module(model, name)).__name__
+        for name in model._modules if name != 'force_output'
+    }
 
 
 def test_options_from_ase(monkeypatch):
@@ -171,3 +212,109 @@ def test_species_hook(tmp_path, monkeypatch, grow_only):
     assert strategy.species == ((1, 11, 17) if grow_only else (1, 17))
     assert prepared.species == {1, 11, 17}
     assert prepared.species_mask.nonzero().flatten().tolist() == [1, 11, 17]
+
+
+def test_single_rank_decision(monkeypatch):
+    for name in _RANK_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    assert is_single_rank()
+    monkeypatch.setenv('SLURM_STEP_NUM_TASKS', '1')
+    assert is_single_rank()
+    monkeypatch.setenv('OMPI_COMM_WORLD_SIZE', '4')
+    assert not is_single_rank()
+    monkeypatch.setenv('OMPI_COMM_WORLD_SIZE', '1')
+    assert is_single_rank()
+
+
+def test_ghost_folding_transform():
+    atoms = atoms_with_ghosts()
+    lmp = FakeLmpData(atoms)
+    assert lmp.ntotal > lmp.nlocal
+    folding = GhostFolding(torch.device('cpu'))
+    edge_index = folding.edge_index(lmp)
+    owners = np.concatenate((np.arange(lmp.nlocal), lmp.ghost_owner))
+    np.testing.assert_array_equal(edge_index[0], lmp.pair_i)
+    np.testing.assert_array_equal(edge_index[1], owners[lmp.pair_j])
+    assert edge_index.dtype == torch.int64 and int(edge_index.max()) < lmp.nlocal
+
+    with pytest.raises(RuntimeError, match='owned by another rank'):
+        folding.edge_index(FakeLmpData(atoms, foreign=True))
+
+    atoms.pbc = False
+    lmp = SimpleNamespace(**vars(FakeLmpData(atoms)))
+    edge_index = GhostFolding(torch.device('cpu')).edge_index(lmp)
+    np.testing.assert_array_equal(edge_index[1], lmp.pair_j)
+    lmp = SimpleNamespace(**vars(FakeLmpData(atoms_with_ghosts())))
+    with pytest.raises(RuntimeError, match='KOKKOS'):
+        folding.edge_index(lmp)
+
+
+_DEVICES = ['cpu'] + (['cuda'] if torch.cuda.is_available() else [])
+
+
+@pytest.mark.parametrize('device', _DEVICES)
+@pytest.mark.parametrize('replay', [False, True])
+def test_single_rank_always_folds(tmp_path, ranks, device, replay):
+    from sevenn.nn.inference_prepare import PreparedModel
+
+    ranks(1)
+    path = save_checkpoint(tmp_path / 'cp.pth')
+    model = _wrapper(path, use_radial_table=False, use_cuda_graph=replay)
+    ref = reference(path)
+    atoms = atoms_with_ghosts()
+    isolated = atoms[:2]
+    isolated.set_cell([30.0, 30.0, 30.0])
+    isolated.positions[:] = [[5, 5, 5], [25, 25, 25]]
+    for structure in (atoms, atoms, isolated, atoms, moved(atoms, 3)):
+        lmp = _fake_data(structure, device)
+        model.compute_forces(lmp)
+        if lmp.npairs:
+            assert_efs(lmp.efs(structure), evaluate(ref, structure))
+        else:
+            np.testing.assert_allclose(
+                float(lmp.energy), evaluate(ref, structure)[0], rtol=1e-6
+            )
+
+    assert isinstance(model.prepared, PreparedModel)
+    assert model.model is model.prepared.model
+    assert model.prepared.device.type == device
+    assert not any(
+        hasattr(module, 'layout_inner') for module in model.model.children()
+    )
+    assert (model.graph is not None) == (replay and device == 'cuda')
+    if model.graph is not None:
+        assert model.graph.enabled and model.graph.n_replays > 0
+
+
+@pytest.mark.parametrize('device', _DEVICES)
+def test_single_rank_foreign_ghost_raises(tmp_path, ranks, device):
+    ranks(1)
+    model = _wrapper(save_checkpoint(tmp_path / 'cp.pth'))
+    atoms = atoms_with_ghosts()
+    for _ in range(2):
+        lmp = _fake_data(atoms, device, foreign=True)
+        with pytest.raises(RuntimeError, match='another rank.*Export OMPI_COMM'):
+            model.compute_forces(lmp)
+        assert lmp.energy is None and not lmp.eatoms.any()
+
+
+def test_old_pickle_keeps_loading(tmp_path, ranks):
+    ranks(1)
+    path = save_checkpoint(tmp_path / 'cp.pth')
+    model = _wrapper(path)
+    for name in (
+        'use_oeq', 'use_lunatp', 'use_cuda_graph', 'use_radial_table',
+        'use_fused', 'radial_knots', 'radial_r_min',
+    ):
+        delattr(model, name)
+    model.use_ghost_folding = False
+    old = pickle.loads(pickle.dumps(model))
+    assert type(old).__module__ == 'sevenn.mliap' and old.model is None
+
+    atoms = atoms_with_ghosts()
+    lmp = FakeLmpData(atoms)
+    old.compute_forces(lmp)
+    assert_efs(lmp.efs(atoms), evaluate(reference(path), atoms))
+    assert old.graph is None and not old.prepared.options.radial_table
+    assert not any(isinstance(m, RadialTable) for m in old.model.modules())
+    assert not any(hasattr(m, 'layout_inner') for m in old.model.children())
