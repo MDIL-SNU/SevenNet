@@ -721,8 +721,10 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
                 'rad_table',
                 _with_padding_row(table).to(ref.device, ref.dtype).contiguous(),
             )
+        self._compact_kernels = self._wide_kernels = None
+
+    def _load_kernels(self) -> None:
         self._compact_kernels = self._kernels()
-        self._wide_kernels = None
 
     def _kernels(self, *, wide=False):
         op = self.convolution.tp_conv.op
@@ -1194,18 +1196,7 @@ def collapse_first_layer(
     return trio
 
 
-def fuse_radial_conv(
-    model: nn.Module,
-    knots: int | None = 0,
-    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
-) -> list[str]:
-    """
-    In place: every LunaTP convolution of a serial model whose radial MLP is
-    an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
-    LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
-    With None, use the default spacing. A positive count sets the number of knots.
-    With zero knots, evaluate weights for each distinct distance.
-    """
+def _fuse_radial_conv(model, knots, r_min):
     from e3nn.nn import FullyConnectedNet
 
     if knots is not None and (knots < 0 or knots == 1):
@@ -1215,7 +1206,7 @@ def fuse_radial_conv(
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
     emb = model._modules['edge_embedding']
     if getattr(emb, 'distance_transform', None) is not None:
-        return []
+        return [], []
     changed, fused = [], []
     for name, conv in _convolutions(model):
         if (
@@ -1239,11 +1230,29 @@ def fuse_radial_conv(
     ):
         model._modules['edge_embedding'] = FusedEdgeGeometry(emb)
         changed.append('edge_embedding')
+    return changed, fused
+
+
+def fuse_radial_conv(
+    model: nn.Module,
+    knots: int | None = 0,
+    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
+) -> list[str]:
+    """
+    In place: every LunaTP convolution of a serial model whose radial MLP is
+    an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
+    LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
+    With None, use the default spacing. A positive count sets the number of knots.
+    With zero knots, evaluate weights for each distinct distance.
+    """
+    changed, fused = _fuse_radial_conv(model, knots, r_min)
+    for conv in fused:
+        conv._load_kernels()
     return changed
 
 
 def prepare_fused_inference(model, build_reference, modal, knots, r_min, first=True):
-    names = fuse_radial_conv(model, knots=knots, r_min=r_min)
+    names, fused = _fuse_radial_conv(model, knots, r_min)
     if names:
         from .inference_specialization import fold_modal
 
@@ -1253,6 +1262,14 @@ def prepare_fused_inference(model, build_reference, modal, knots, r_min, first=T
             reference = build_reference()
             reference.delete_module_by_key('force_output')
             names += collapse_first_layer(model, reference, modal)
+        collapsed = {
+            layer.conv for layer in model.modules()
+            if isinstance(layer, FusedFirstLayer)
+        }
+        for conv in fused:
+            # a collapsed convolution runs the first-layer kernel instead
+            if conv not in collapsed:
+                conv._load_kernels()
     return names
 
 
