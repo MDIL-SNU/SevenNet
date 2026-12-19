@@ -1273,6 +1273,16 @@ def prepare_fused_inference(model, build_reference, modal, knots, r_min, first=T
     return names
 
 
+def request_wide_kernels(model: nn.Module) -> None:
+    """Request the fused kernels with 64-bit offsets, loaded on demand otherwise."""
+    for module in model.modules():
+        if (
+            isinstance(module, LunaTPFusedRadialConvolution)
+            and module._compact_kernels is not None
+        ):
+            module._kernels(wide=True)
+
+
 def specialize_fused_species(model: nn.Module, columns: Sequence[int]) -> list[str]:
     for module in model.modules():
         if isinstance(module, FusedFirstLayer):

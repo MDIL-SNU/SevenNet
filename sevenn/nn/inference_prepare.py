@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import itertools
 import os
 import warnings
 import weakref
@@ -14,8 +15,10 @@ import numpy as np
 import torch
 from torch import nn
 
+import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 
+from . import kernels
 from .radial_table import _convolutions, supports_radial_table, tabulate_radial
 from .sequential import AtomGraphSequential
 
@@ -171,23 +174,6 @@ class InferenceOptions:
         )
 
 
-def get_module(model: nn.Module, name: str) -> nn.Module:
-    """Return module ``name``, looking through a layout wrapper."""
-    module = model._modules[name]
-    inner = getattr(module, 'layout_inner', None)
-    return module if inner is None else getattr(module, inner)
-
-
-def set_module(model: nn.Module, name: str, module: nn.Module) -> None:
-    """Replace module ``name`` and keep its layout wrapper."""
-    current = model._modules[name]
-    inner = getattr(current, 'layout_inner', None)
-    if inner is None:
-        model._modules[name] = module
-    else:
-        setattr(current, inner, module)
-
-
 @dataclasses.dataclass
 class PrepareContext:
     """What a radial strategy may read while it converts the model."""
@@ -220,7 +206,6 @@ class RadialStrategy:
 
     name = ''
     species_dependent = False
-    grow_only = True  # on_species is skipped for species already offered
 
     def __init__(self) -> None:
         self.modules: Sequence[str] = ()
@@ -237,37 +222,6 @@ class RadialStrategy:
         return False
 
 
-_RADIAL_STRATEGIES: list[type[RadialStrategy]] = []
-
-
-def register_radial_strategy(
-    cls: type[RadialStrategy] | None = None, *, before: str | None = None
-):
-    """Register a strategy class, ahead of the one named ``before`` if given."""
-
-    def register(strategy: type[RadialStrategy]) -> type[RadialStrategy]:
-        if not strategy.name:
-            raise ValueError('a radial strategy needs a name')
-        unregister_radial_strategy(strategy.name)
-        names = [s.name for s in _RADIAL_STRATEGIES]
-        if before is not None and before not in names:
-            raise ValueError(f'unknown radial strategy {before} (known: {names})')
-        at = len(names) if before is None else names.index(before)
-        _RADIAL_STRATEGIES.insert(at, strategy)
-        return strategy
-
-    return register if cls is None else register(cls)
-
-
-def unregister_radial_strategy(name: str) -> None:
-    _RADIAL_STRATEGIES[:] = [s for s in _RADIAL_STRATEGIES if s.name != name]
-
-
-def radial_strategies() -> list[str]:
-    return [s.name for s in _RADIAL_STRATEGIES]
-
-
-@register_radial_strategy
 class FusedRadial(RadialStrategy):
     """LunaTP kernels that evaluate the radial weights themselves."""
 
@@ -317,7 +271,7 @@ def _cuda_table_kernel(device: torch.device) -> bool:
 
         from .radial_table import _kernels
 
-        cupy, *kernels = _kernels()
+        cupy, *table_kernels = _kernels()
     except (ImportError, OSError):
         return False
     index = device.index
@@ -327,14 +281,13 @@ def _cuda_table_kernel(device: torch.device) -> bool:
         # the kernels launch on CuPy's current device
         if cupy.cuda.Device().id != index:
             return False
-        for kernel in kernels:
+        for kernel in table_kernels:
             kernel.compile()
     except (OSError, RuntimeError, CompileException):
         return False
     return True
 
 
-@register_radial_strategy
 class HermiteTable(RadialStrategy):
     """Cubic Hermite tables for radial networks that depend only on length."""
 
@@ -383,6 +336,7 @@ class PreparedModel:
         self.species: set[int] = set()
         self._species_mask: torch.Tensor | None = None
         self._listeners: list = []
+        self._precompiled = False
 
     @property
     def fused(self) -> list[str]:
@@ -400,10 +354,6 @@ class PreparedModel:
     @property
     def prune_species(self) -> bool:
         return any(s.species_dependent for s in self.strategies)
-
-    @property
-    def species_grow_only(self) -> bool:
-        return all(s.grow_only for s in self.strategies if s.species_dependent)
 
     @property
     def species_mask(self) -> torch.Tensor:
@@ -440,46 +390,45 @@ class PreparedModel:
             if callback is not None:
                 callback()
 
+    def precompile(self, plans=()) -> None:
+        """Build ``plans`` and the kernels the modules load when they are called."""
+        from . import lunatp_helper
+
+        # on_species replaces modules: they are final once the species are known
+        self._precompiled = not self.prune_species or bool(self.species)
+        lunatp_helper.auto_precompile_modules(
+            self.model if self._precompiled else (), plans=plans,
+            device=self.device,
+        )
+
     def on_species(self, atomic_numbers) -> bool:
         """Offer the species of the next input; return True if the model changed."""
         if not self.prune_species:
             return False
         if isinstance(atomic_numbers, torch.Tensor):
             numbers = atomic_numbers.to(torch.int64)
-            if self.species_grow_only and bool(self.species_mask[numbers].all()):
+            if bool(self.species_mask[numbers].all()):
                 return False
             numbers = torch.unique(numbers).tolist()
         else:
             numbers = np.unique(np.asarray(atomic_numbers)).tolist()
-            if self.species_grow_only and self.species.issuperset(numbers):
+            if self.species.issuperset(numbers):
                 return False
         changed = False
-        for strategy in self.strategies:
-            if strategy.species_dependent:
-                changed |= bool(
-                    strategy.on_species(tuple(numbers), self._before_change)
-                )
+        with kernels.collect() as requests:
+            for strategy in self.strategies:
+                if strategy.species_dependent:
+                    changed |= bool(
+                        strategy.on_species(tuple(numbers), self._before_change)
+                    )
         self.species.update(numbers)
         self.species_mask[numbers] = True
+        if changed or not self._precompiled:
+            self.precompile(requests)
         return changed
 
 
-def prepare_inference(
-    source: str | PurePath | AtomGraphSequential | Any,
-    options: InferenceOptions | None = None,
-    device: torch.device | str = 'auto',
-    *,
-    batch: bool = False,
-    force_output: bool = True,
-    convert_instance: bool = False,
-) -> PreparedModel:
-    """Build (or take) a model and prepare it for inference on ``device``."""
-    options = InferenceOptions() if options is None else options
-    if isinstance(device, str):
-        if device == 'auto':
-            device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        device = torch.device(device)
-
+def _prepare(source, options, device, batch, force_output, convert_instance):
     checkpoint = None
     if isinstance(source, AtomGraphSequential):
         model = source
@@ -514,7 +463,7 @@ def prepare_inference(
             raise ValueError(f'unknown modal {modal} (not in {available})')
     elif modal:
         warnings.warn(
-            f'modal={modal} is ignored as model has no modal_map', stacklevel=3
+            f'modal={modal} is ignored as model has no modal_map', stacklevel=4
         )
         modal = None
 
@@ -535,11 +484,92 @@ def prepare_inference(
         batch=batch,
     )
     strategies = []
-    for strategy_cls in _RADIAL_STRATEGIES:
+    for strategy_cls in (FusedRadial, HermiteTable):
         strategy = strategy_cls()
         if strategy.apply(context):
             strategies.append(strategy)
     return PreparedModel(
         model, device, context.options, modal, context.config, strategies,
         options.supports_cuda_graph(model, device, checkpoint is not None),
+    )
+
+
+def prepare_inference(
+    source: str | PurePath | AtomGraphSequential | Any,
+    options: InferenceOptions | None = None,
+    device: torch.device | str = 'auto',
+    *,
+    batch: bool = False,
+    force_output: bool = True,
+    convert_instance: bool = False,
+) -> PreparedModel:
+    """Build (or take) a model and prepare it for inference on ``device``."""
+    from . import lunatp_helper
+
+    options = InferenceOptions() if options is None else options
+    if isinstance(device, str):
+        if device == 'auto':
+            device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        device = torch.device(device)
+    with lunatp_helper.no_auto_precompile(), kernels.collect() as requests:
+        prepared = _prepare(
+            source, options, device, batch, force_output, convert_instance
+        )
+    prepared.precompile(requests)
+    return prepared
+
+
+def species_modules(prepared: PreparedModel, widths: Sequence[int] = ()) -> list:
+    """Modules that run with each number of species; all species if none given."""
+    numbers = sorted(prepared.type_map)
+    if any(width < 1 or width > len(numbers) for width in widths):
+        raise ValueError(f'species widths must be in [1, {len(numbers)}]')
+    if not (widths and prepared.prune_species):
+        return list(prepared.model.modules())
+    modules: list[nn.Module] = []
+    for width in sorted(set(widths)):
+        prepared.on_species(numbers[:width])
+        modules.extend(prepared.model.modules())
+    return modules
+
+
+def precompile_inference(
+    source: str | PurePath | Any,
+    modal: str | None = None,
+    jobs: int | None = None,
+    *,
+    species_widths: Sequence[int] = (),
+    wide: bool = False,
+) -> int:
+    """Build the kernels of every LunaTP inference path of a checkpoint."""
+    from . import lunatp_helper
+    from ._mliap_cuda_graph import MLIAPCudaGraph
+    from ._mliap_ghost_folding import GhostFolding
+    from .lunatp_fused import request_wide_kernels
+
+    if isinstance(source, (str, PurePath)):
+        from sevenn.util import load_checkpoint
+
+        source = load_checkpoint(str(source)).compact_for_inference()
+    if modal is None:
+        modal = next(iter(source.config.get(KEY.MODAL_MAP) or ()), None)
+    device = torch.device('cuda', torch.cuda.current_device())
+    modules: list[nn.Module] = []
+    with lunatp_helper.no_auto_precompile(), kernels.collect() as requests:
+        for fused, radial_table in itertools.product((None, False), repeat=2):
+            prepared = prepare_inference(
+                source,
+                InferenceOptions(
+                    enable_lunatp=True, modal=modal, fused=fused,
+                    radial_table=radial_table,
+                ),
+                device,
+            )
+            modules += species_modules(prepared, species_widths)
+            if wide:
+                request_wide_kernels(prepared.model)
+            if fused is None and radial_table is None:
+                MLIAPCudaGraph(prepared, GhostFolding(device))
+    return lunatp_helper.precompile_modules(
+        modules, jobs=jobs, plans=requests, device=device
     )

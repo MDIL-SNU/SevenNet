@@ -451,6 +451,7 @@ def build_for(
     calls: Iterable[Callable[[], Any]],
     jobs: int | None = None,
     plans: Iterable[Plan] = (),
+    report: Callable[[int, int], Any] | None = None,
 ) -> int:
     """Build the kernels that calls request, rerunning the stopped calls."""
     pending, extra = list(calls), list(plans)
@@ -475,6 +476,8 @@ def build_for(
             idle = True
             continue
         idle = False
+        if report is not None and missing:
+            report(len(missing), min(jobs or default_jobs(), len(missing)))
         build(missing.values(), jobs)
         built += len(missing)
         pending = stopped

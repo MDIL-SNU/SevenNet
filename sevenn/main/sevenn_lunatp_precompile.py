@@ -50,8 +50,12 @@ def run(args):
 
     start = time.perf_counter()
     order = 2 if args.train else 1
-    if args.train and (args.species_widths or args.all_species_widths):
-        raise SystemExit('Species widths apply to inference precompilation')
+    if args.train and (
+        args.species_widths or args.all_species_widths or args.wide
+    ):
+        raise SystemExit(
+            'Species widths and --wide apply to inference precompilation'
+        )
     if not precompile(
         args.checkpoint, order=order, max_workers=args.max_workers,
         species_widths=args.species_widths,

@@ -1,11 +1,13 @@
 import copy
 import pickle
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 import torch
 from _mliap_fixture import (
+    MODAL,
     FakeLmpData,
     assert_efs,
     atoms_with_ghosts,
@@ -16,17 +18,9 @@ from _mliap_fixture import (
 )
 
 from sevenn.calculator import SevenNetCalculator
+from sevenn.nn import lunatp_helper
 from sevenn.nn._mliap_ghost_folding import GhostFolding, is_single_rank
-from sevenn.nn.inference_prepare import (
-    InferenceOptions,
-    RadialStrategy,
-    get_module,
-    prepare_inference,
-    radial_strategies,
-    register_radial_strategy,
-    set_module,
-    unregister_radial_strategy,
-)
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.nn.lunatp_helper import is_lunatp_available
 from sevenn.nn.radial_table import RadialTable
 
@@ -65,10 +59,18 @@ def _fake_data(atoms, device, **kwargs):
     return lmp
 
 
+def _is_wrapper(module):
+    return type(module).__name__.startswith('MLIAPWrapped')
+
+
+def _unwrapped(module):
+    return next(module.children()) if _is_wrapper(module) else module
+
+
 def _module_types(model):
     return {
-        name: type(get_module(model, name)).__name__
-        for name in model._modules if name != 'force_output'
+        name: type(_unwrapped(module)).__name__
+        for name, module in model._modules.items() if name != 'force_output'
     }
 
 
@@ -151,69 +153,6 @@ def test_calculator_copies_and_pickles(tmp_path):
         assert_efs(evaluate(other, atoms), expected)
 
 
-class _SpeciesTables(RadialStrategy):
-    name = 'test_species_tables'
-    species_dependent = True
-
-    def apply(self, context):
-        self.model = context.model
-        self.modules = context.unclaimed_convolutions()
-        context.claimed.update(self.modules)
-        self.original = {
-            name: get_module(self.model, name) for name in self.modules
-        }
-        self.species = ()
-        self.offered = []
-        return True
-
-    def on_species(self, numbers, before_change):
-        self.offered.append(numbers)
-        species = (
-            tuple(sorted(set(self.species) | set(numbers)))
-            if self.grow_only else numbers
-        )
-        if species == self.species:
-            return False
-        before_change()
-        self.species = species
-        for name, module in self.original.items():
-            set_module(self.model, name, module)
-        return True
-
-
-@pytest.mark.parametrize('grow_only', [True, False])
-def test_species_hook(tmp_path, monkeypatch, grow_only):
-    monkeypatch.setattr(_SpeciesTables, 'grow_only', grow_only)
-    register_radial_strategy(_SpeciesTables, before='table')
-    try:
-        assert radial_strategies() == ['fused', 'test_species_tables', 'table']
-        prepared = prepare_inference(
-            str(save_checkpoint(tmp_path / 'cp.pth')), device='cpu'
-        )
-    finally:
-        unregister_radial_strategy(_SpeciesTables.name)
-    assert radial_strategies() == ['fused', 'table']
-    (strategy,) = prepared.strategies
-    assert not any(isinstance(m, RadialTable) for m in prepared.model.modules())
-    assert prepared.prune_species and prepared.species_grow_only == grow_only
-
-    events = []
-    prepared.add_invalidation_listener(lambda: events.append(strategy.species))
-    assert prepared.on_species([17, 11, 17])
-    assert events == [()]
-    assert strategy.species == (11, 17) and prepared.species == {11, 17}
-
-    assert prepared.on_species(np.array([17])) == (not grow_only)
-    assert len(strategy.offered) == (1 if grow_only else 2)
-    assert prepared.on_species(torch.tensor([17], dtype=torch.int32)) is False
-    assert len(events) == (1 if grow_only else 2)
-
-    assert prepared.on_species(torch.tensor([1, 17]))
-    assert strategy.species == ((1, 11, 17) if grow_only else (1, 17))
-    assert prepared.species == {1, 11, 17}
-    assert prepared.species_mask.nonzero().flatten().tolist() == [1, 11, 17]
-
-
 def test_single_rank_decision(monkeypatch):
     for name in _RANK_VARIABLES:
         monkeypatch.delenv(name, raising=False)
@@ -224,6 +163,14 @@ def test_single_rank_decision(monkeypatch):
     assert not is_single_rank()
     monkeypatch.setenv('OMPI_COMM_WORLD_SIZE', '1')
     assert is_single_rank()
+
+
+def test_cpu_model_builds_no_cuda_kernels(tmp_path, monkeypatch):
+    precompile = Mock()
+    monkeypatch.setattr(lunatp_helper, 'is_lunatp_available', lambda: True)
+    monkeypatch.setattr(lunatp_helper, 'precompile_modules', precompile)
+    prepare_inference(str(save_checkpoint(tmp_path / 'cp.pth')), device='cpu')
+    assert not precompile.called
 
 
 def test_ghost_folding_transform():
@@ -278,9 +225,7 @@ def test_single_rank_always_folds(tmp_path, ranks, device, replay):
     assert isinstance(model.prepared, PreparedModel)
     assert model.model is model.prepared.model
     assert model.prepared.device.type == device
-    assert not any(
-        hasattr(module, 'layout_inner') for module in model.model.children()
-    )
+    assert not any(_is_wrapper(module) for module in model.model.children())
     assert (model.graph is not None) == (replay and device == 'cuda')
     if model.graph is not None:
         assert model.graph.enabled and model.graph.n_replays > 0
@@ -317,4 +262,20 @@ def test_old_pickle_keeps_loading(tmp_path, ranks):
     assert_efs(lmp.efs(atoms), evaluate(reference(path), atoms))
     assert old.graph is None and not old.prepared.options.radial_table
     assert not any(isinstance(m, RadialTable) for m in old.model.modules())
-    assert not any(hasattr(m, 'layout_inner') for m in old.model.children())
+    assert not any(_is_wrapper(m) for m in old.model.children())
+
+
+@pytest.mark.skipif(not is_lunatp_available(), reason='needs CUDA and LunaTP')
+@pytest.mark.parametrize('fused', [None, False])
+def test_prepare_calls_no_kernel(tmp_path, monkeypatch, fused):
+    cache = tmp_path / 'cache'
+    monkeypatch.setenv('LUNAEQ_CACHE_DIR', str(cache))
+    monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '0')
+    path = save_checkpoint(tmp_path / 'cp.pth', modal=True, use_bias_in_linear=True)
+    prepared = prepare_inference(
+        str(path),
+        InferenceOptions(enable_lunatp=True, modal=MODAL, fused=fused),
+        'cuda',
+    )
+    assert bool(prepared.fused) == (fused is None)
+    assert not list(cache.rglob('*.so'))

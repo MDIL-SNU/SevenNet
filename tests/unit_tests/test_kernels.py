@@ -126,8 +126,13 @@ def test_build_for_finds_kernels_by_running(ninja):
             done.append(total)
         return run
 
+    rounds = []
     with kernels.collect(defer=False) as recorded:
-        assert kernels.build_for([call((9, 10)), call((10, 11))], jobs=2) == 3
+        assert kernels.build_for(
+            [call((9, 10)), call((10, 11))], jobs=2,
+            report=lambda *counts: rounds.append(counts),
+        ) == 3
+    assert rounds == [(2, 2), (1, 1)]
     assert sorted(done) == [19, 21]
     assert len(recorded) == 3
     assert kernels.build_for([call((9,))]) == 0

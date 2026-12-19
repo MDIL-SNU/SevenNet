@@ -223,7 +223,6 @@ class MLIAPCudaGraph:
             conv.zero_padding_grad = self._skip_padding
         self._unique_all = False
         self._prune = prepared.prune_species
-        self._species_every_step = not prepared.species_grow_only
         prepared.add_invalidation_listener(self.invalidate)
         # the step bookkeeping as one kernel (built by LunaEquivariance's JIT)
         self._prep = None
@@ -343,13 +342,9 @@ class MLIAPCudaGraph:
             t = self._tick('edges', t)
             if flags[0]:
                 raise self.folding.foreign_ghost_error()
-            if (
-                self._prune and (flags[2] or self._species_every_step)
-                and self._species(elems)
-            ):
+            if self._prune and flags[2]:
+                self._species(elems)
                 fits = False  # other weights: capture again
-            if not fits:
-                pass
             elif self._fused and flags[3]:
                 fits = False  # other launch order: capture again
             elif flags[1] and not self._refresh(entry, cand, npairs):
@@ -357,7 +352,7 @@ class MLIAPCudaGraph:
             t = self._tick('refresh', t)
         elif bool(foreign):
             raise self.folding.foreign_ghost_error()
-        elif self._prune and (bool(unseen) or self._species_every_step):
+        elif self._prune and bool(unseen):
             self._species(elems)
         if not fits:
             if entry is not None and entry['nlocal'] == nlocal:
@@ -421,15 +416,13 @@ class MLIAPCudaGraph:
         return True
 
     # ---- helpers -----------------------------------------------------------
-    def _species(self, elems) -> bool:
-        if not self.prepared.on_species(elems):
-            return False
+    def _species(self, elems) -> None:
+        self.prepared.on_species(elems)
         if self.verbose:
             print(
                 '[SevenNet] model specialized for atomic numbers '
                 f'{sorted(self.prepared.species)}', flush=True,
             )
-        return True
 
     def invalidate(self) -> None:
         self._entry = None

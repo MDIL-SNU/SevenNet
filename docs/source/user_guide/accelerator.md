@@ -132,11 +132,11 @@ True
 ```
 
 ### Kernel compilation
-Building a LunaTP model compiles its kernels in parallel (default: min(16, available CPUs) compilers) before the first calculation. Inference precompilation covers plain LunaTP, fusion with exact or tabulated radial weights, and ML-IAP CUDA Graph preparation. It also builds the standalone CUDA radial table when CuPy is installed. The cache (`LUNAEQ_CACHE_DIR`) depends on the Python and PyTorch versions, the compilers, and the GPU architecture. Kernels built with `python` are reused by LAMMPS.
+A LunaTP calculator or ML-IAP potential compiles the kernels it uses in parallel (default: min(16, available CPUs) compilers): those of its options when the model is prepared, and those of its modules at the first structure when fused inference specializes the model for the species. It also builds the standalone CUDA radial table when CuPy is installed. The cache (`LUNAEQ_CACHE_DIR`) depends on the Python and PyTorch versions, the compilers, and the GPU architecture. Kernels built with `python` are reused by LAMMPS.
 
 `SEVENNET_LUNATP_PRECOMPILE_WORKERS` sets the number of compilers. Set it to `0` to compile kernels at first use. `sevenn train` also compiles the kernels for training with force and stress losses.
 
-`sevenn lunatp_precompile` compiles the kernels of a checkpoint ahead of time, for example on a node other than the one of the later calculations:
+`sevenn lunatp_precompile` compiles the kernels of a checkpoint ahead of time, for example on a node other than the one of the later calculations. It covers every inference option: plain LunaTP, fusion with exact or tabulated radial weights, and ML-IAP CUDA Graph preparation.
 ```bash
 sevenn lunatp_precompile 7net-omni           # kernels for inference (energy, forces, stress)
 sevenn lunatp_precompile 7net-omni --train   # also the kernels for training with force and stress losses
@@ -168,13 +168,6 @@ CuPy is installed.
 
 See the [ASE](./ase_calculator.md#accelerating-inference) and
 [ML-IAP](./lammps_mliap.md) options for disabling or configuring these paths.
-
-:::{note}
-For developers: a new radial model subclasses `RadialStrategy` of
-`sevenn.nn.inference_prepare` and registers it with
-`register_radial_strategy`. Its `on_species` hook must call `before_change`
-before it changes weights, and replace modules with `set_module`.
-:::
 
 For more information, see [LunaEquivariance](https://github.com/HPC-AI-Team/LunaEquivariance).
 

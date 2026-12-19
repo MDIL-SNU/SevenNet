@@ -5,19 +5,19 @@ import itertools
 import json
 import os
 import sys
+import threading
 import warnings
 from contextlib import contextmanager
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional, Union
 
 import torch
 from e3nn.o3 import FullyConnectedTensorProduct
 
+import sevenn
 import sevenn._keys as KEY
 from sevenn._const import (
     DEFAULT_E3_EQUIVARIANT_MODEL_CONFIG,
-    DEFAULT_RADIAL_TABLE_R_MIN,
     MODEL_CONFIG_CONDITION,
     AtomGraphDataType,
 )
@@ -28,7 +28,7 @@ from .linear import IrrepsLinear
 from .self_connection import SelfConnectionIntro, SelfConnectionLinearIntro
 
 _WORKERS_ENV = 'SEVENNET_LUNATP_PRECOMPILE_WORKERS'
-_AUTO_PRECOMPILE = True
+_AUTO_PRECOMPILE = threading.local()  # ML-IAP ranks may be threads
 PREPARED_GRAPH_KEY = '_lunatp_prepared_graph'
 _SHARED_GRAPH_KEY = '_lunatp_graph'
 
@@ -306,7 +306,6 @@ def precompile_modules(
     *,
     plans=(),
     device: Optional[torch.device] = None,
-    dtype: Optional[torch.dtype] = None,
 ) -> int:
     """Build the kernels LunaEquivariance modules load at their first calls."""
     from .lunatp_fused import LunaTPFusedRadialConvolution
@@ -319,28 +318,40 @@ def precompile_modules(
     )
     if device is None or device.index is None:
         device = torch.device('cuda', torch.cuda.current_device())
-    if dtype is None:
-        dtype = torch.get_default_dtype()
+    dtype = torch.get_default_dtype()
     roots = [modules] if isinstance(modules, torch.nn.Module) else list(modules)
     calls, seen = [], set()
     for root in roots:
         for module in root.modules():
+            if id(module) in seen:
+                continue
+            seen.add(id(module))
             if isinstance(module, LunaTPFusedRadialConvolution):
                 seen.add(id(module.convolution))
                 edges = torch.tensor([[0, 1], [1, 0]], device=device)
                 calls.append(functools.partial(module._prepare_graph, edges, 2))
-            if isinstance(module, luna_types) and id(module) not in seen:
-                seen.add(id(module))
+            elif isinstance(module, luna_types):
                 calls.extend(_exercises(module, device, dtype, order))
+    plans = list(plans)
+    if not calls and not plans:
+        return 0
+
+    def report(count, jobs):
+        print(
+            f'LunaTP: building {count} kernel(s), {jobs} at a time '
+            f'({_WORKERS_ENV}=0 leaves them to the first call)',
+            file=sys.stderr, flush=True,
+        )
+
     # callers may run under no_grad, and keep their random state
     with torch.random.fork_rng(devices=[device.index]), torch.inference_mode(
         False
     ), torch.enable_grad():
-        return kernels.build_for(calls, jobs, plans)
+        return kernels.build_for(calls, jobs, plans, report)
 
 
 def _precompile_marker(config: dict, order: int) -> str:
-    from importlib.metadata import PackageNotFoundError, version
+    from importlib.metadata import version
 
     defaults = DEFAULT_E3_EQUIVARIANT_MODEL_CONFIG
     model_keys = defaults.keys() | MODEL_CONFIG_CONDITION.keys() | {
@@ -364,10 +375,11 @@ def _precompile_marker(config: dict, order: int) -> str:
         cutlass = (str(include), header.read_text() if header.is_file() else None)
 
     key = [
-        6 if order == 1 else 5,
+        7,
         model,
         order,
         torch.get_default_dtype(),
+        sevenn.__version__,
         version('e3nn'),
         version('LunaEquivariance'),
         [
@@ -377,20 +389,6 @@ def _precompile_marker(config: dict, order: int) -> str:
         cutlass,
         kernels.environment(),
     ]
-    if order == 1:
-        cupy_versions = []
-        for package in ('cupy', 'cupy-cuda12x', 'cupy-cuda13x'):
-            try:
-                cupy_versions.append(version(package))
-            except PackageNotFoundError:
-                pass
-        key.extend((os.environ.get('CUPY_CACHE_DIR'), cupy_versions))
-        for name in (
-            'lunatp_fused.py', 'radial_table.py', 'inference_specialization.py',
-            '_mliap_cuda_graph.py',
-        ):
-            source = Path(__file__).with_name(name).read_bytes()
-            key.append(hashlib.sha256(source).hexdigest())
     digest = hashlib.sha256(
         json.dumps(key, sort_keys=True, default=str).encode()
     ).hexdigest()[:24]
@@ -402,9 +400,7 @@ def _read_precompiled(marker):
         manifest = json.loads(Path(marker).read_text())
     except (FileNotFoundError, json.JSONDecodeError):
         return None
-    if not isinstance(manifest, dict) or not {'libraries', 'species_widths'} <= set(
-        manifest
-    ):
+    if not isinstance(manifest, dict) or 'libraries' not in manifest:
         return None
     if all(Path(library).is_file() for library in manifest['libraries']):
         return manifest
@@ -423,74 +419,45 @@ def _lunatp_config(config):
 
 @contextmanager
 def no_auto_precompile():
-    """Skip the precompile of patch_lunatp for models built in the block."""
-    global _AUTO_PRECOMPILE
-    previous, _AUTO_PRECOMPILE = _AUTO_PRECOMPILE, False
+    """Leave the kernels of models built in the block to the caller."""
+    previous = getattr(_AUTO_PRECOMPILE, 'off', False)
+    _AUTO_PRECOMPILE.off = True
     try:
         yield
     finally:
-        _AUTO_PRECOMPILE = previous
+        _AUTO_PRECOMPILE.off = previous
 
 
-def _precompile(config, order, jobs, base, widths, wide):
+def _precompile(config, order, jobs):
     from sevenn.model_build import build_E3_equivariant_model
 
-    from ._mliap_cuda_graph import _load_prep_kernel
-    from .inference_specialization import _self_connection_for_species
-    from .lunatp_fused import LunaTPFusedRadialConvolution, prepare_fused_inference
-
     device = torch.device('cuda', torch.cuda.current_device())
+    with no_auto_precompile(), kernels.collect() as requests:
+        model = build_E3_equivariant_model(config, parallel=False)
+    model.to(device).eval()
+    precompile_modules(model, order, jobs, plans=requests, device=device)
 
-    def build(use_lunatp=True):
-        with no_auto_precompile():
-            model = build_E3_equivariant_model(
-                {**config, KEY.USE_LUNATP: use_lunatp}, parallel=False
-            )
-        return model.to(device).eval() if use_lunatp else model
 
-    fused = order == 1 and torch.get_default_dtype() == torch.float32
-    with kernels.collect() as requests:
-        plain = build()
-        models = [plain]
-        # the kernels do not depend on the number of knots
-        for knots in (0, 2) if fused and (base or wide) else ():
-            model = build()
-            modal = next(iter(model.modal_map), None) if model.modal_map else None
-            if not prepare_fused_inference(
-                model, functools.partial(build, False), modal, knots,
-                DEFAULT_RADIAL_TABLE_R_MIN,
-            ):
-                break
-            models.append(model)
-            for module in model.modules() if wide else ():
-                if isinstance(module, LunaTPFusedRadialConvolution):
-                    module._kernels(wide=True)
-        if order == 1 and base:
-            _load_prep_kernel()
-
-    targets = models if base else []
-    seen = set()
-    for layer in plain if widths else ():
-        if type(layer) is not SelfConnectionIntro:
-            continue
-        key = (
-            layer.irreps_in1, layer.irreps_in2, layer.irreps_out,
-            repr(layer.fc_tensor_product_kwargs),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        targets = targets + [
-            _self_connection_for_species(layer, width).to(device)
-            for width in widths if width < layer.irreps_in2.dim
-        ]
-    precompile_modules(targets, order, jobs, plans=requests, device=device)
-    if order == 1 and base and find_spec('cupy') is not None:
-        from .radial_table import _kernels
-
-        _, fwd, bwd = _kernels()
-        fwd.compile()
-        bwd.compile()
+def _precompile_model(config, order, jobs, skip_done):
+    config = _lunatp_config(config)
+    marker = _precompile_marker(config, order)
+    if skip_done and _read_precompiled(marker):
+        return
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    with open(marker + '.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if skip_done and _read_precompiled(marker):
+            return
+        # the model is built here: keep the random state of the caller
+        with kernels.collect(defer=False) as used, torch.random.fork_rng(
+            devices=[torch.cuda.current_device()]
+        ):
+            _precompile(config, order, jobs)
+        pending = Path(marker + '.tmp')
+        pending.write_text(json.dumps({
+            'libraries': sorted(str(plan.library) for plan in used),
+        }))
+        pending.replace(marker)
 
 
 def precompile(
@@ -505,93 +472,48 @@ def precompile(
 ) -> bool:
     """
     Build kernels for a checkpoint, pretrained model name, or model config.
-    order=1 covers plain, fused (64-bit offsets with wide) and radially
-    tabulated inference. order=2 uses the checkpoint layout and builds
-    second derivatives.
-    skip_done returns at once if an earlier call finished for the same model,
-    order and environment.
+    order=1 with a checkpoint covers every inference path, also for the given
+    species counts and, with wide, for 64-bit offsets. A model config, or
+    order=2 (adds second derivatives), covers the model as it is built, and
+    skip_done returns at once if the same call has finished before.
     """
     if not is_lunatp_available():
         return False
-    if isinstance(model, dict):
-        config = dict(model)
-    else:
-        from sevenn.util import load_checkpoint
-
-        checkpoint = load_checkpoint(model)
-        if order == 1:
-            checkpoint = checkpoint.compact_for_inference()
-        config = checkpoint.config
-    config = _lunatp_config(config)
-    requested = set()
-    if order == 1:
-        full_width = config[KEY.NUM_SPECIES]
-        if any(width < 1 or width > full_width for width in species_widths):
-            raise ValueError(f'species widths must be in [1, {full_width}]')
-        widths = range(1, full_width) if all_species_widths else species_widths
-        requested.update(width for width in widths if width < full_width)
-    wide = wide and order == 1
-
-    def done(manifest):
-        return (
-            manifest is not None
-            and requested.issubset(manifest['species_widths'])
-            and (not wide or manifest.get('wide', False))
-        )
-
-    marker = _precompile_marker(config, order)
-    manifest = _read_precompiled(marker) if skip_done else None
-    if done(manifest):
-        return True
-    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    inference = order == 1 and not isinstance(model, dict)
+    if not inference and (species_widths or all_species_widths or wide):
+        raise ValueError('species widths and wide need a checkpoint and order=1')
     jobs = max_workers if max_workers is not None and max_workers > 0 else None
-    with open(marker + '.lock', 'a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        manifest = _read_precompiled(marker) if skip_done else None
-        if done(manifest):
-            return True
-        cached = set(manifest['species_widths']) if manifest else set()
-        missing = sorted(requested - cached)
-        if manifest and missing:
-            print(
-                'LunaTP fusion: building self-connection kernels for species '
-                f'width {", ".join(map(str, missing))}. This may take a minute.',
-                file=sys.stderr,
+    try:
+        if inference:
+            from sevenn.util import load_checkpoint
+
+            from .inference_prepare import precompile_inference
+
+            checkpoint = load_checkpoint(model).compact_for_inference()
+            if all_species_widths:
+                species_widths = range(1, checkpoint.config[KEY.NUM_SPECIES])
+            precompile_inference(
+                checkpoint, jobs=jobs, species_widths=species_widths, wide=wide
             )
-        elif skip_done:
-            print(
-                f'LunaTP: building kernels, {jobs or kernels.default_jobs()} at a '
-                f'time (once per model; {_WORKERS_ENV}=0 disables)',
-                file=sys.stderr,
-            )
-        # models are built here: keep the random state of the caller
-        try:
-            with kernels.collect(defer=False) as used, torch.random.fork_rng(
-                devices=[torch.cuda.current_device()]
-            ):
-                _precompile(config, order, jobs, manifest is None, missing, wide)
-        except (RuntimeError, OSError) as error:
-            warnings.warn(
-                f'LunaTP precompile failed; the kernels left build at the first '
-                f'call.\n{error}'
-            )
-            return False
-        libraries = {str(plan.library) for plan in used}
-        if manifest:
-            libraries.update(manifest['libraries'])
-        pending = Path(marker + '.tmp')
-        pending.write_text(json.dumps({
-            'libraries': sorted(libraries),
-            'species_widths': sorted(cached | requested),
-            'wide': wide or bool(manifest and manifest.get('wide', False)),
-        }))
-        pending.replace(marker)
-        return True
+        else:
+            if not isinstance(model, dict):
+                from sevenn.util import load_checkpoint
+
+                model = load_checkpoint(model).config
+            _precompile_model(model, order, jobs, skip_done)
+    except (RuntimeError, OSError) as error:
+        warnings.warn(
+            f'LunaTP precompile failed; the kernels left build at the first '
+            f'call.\n{error}'
+        )
+        return False
+    return True
 
 
 def _auto_jobs():
     workers = int(os.environ.get(_WORKERS_ENV, -1))
-    return workers != 0, workers if workers > 0 else None
+    enabled = workers != 0 and not getattr(_AUTO_PRECOMPILE, 'off', False)
+    return enabled, workers if workers > 0 else None
 
 
 def auto_precompile(config: dict) -> None:
@@ -601,19 +523,19 @@ def auto_precompile(config: dict) -> None:
     SEVENNET_LUNATP_PRECOMPILE_ORDER=2 adds the kernels for training.
     """
     enabled, jobs = _auto_jobs()
-    if not enabled or not _AUTO_PRECOMPILE:
+    if not enabled:
         return
     order = int(os.environ.get('SEVENNET_LUNATP_PRECOMPILE_ORDER', 1))
     precompile(config, order, jobs, skip_done=True)
 
 
-def auto_precompile_modules(modules, order: int = 1, plans=()) -> None:
+def auto_precompile_modules(modules, plans, device: torch.device) -> None:
     """precompile_modules with the settings of auto_precompile."""
     enabled, jobs = _auto_jobs()
-    if not enabled or not is_lunatp_available():
+    if not enabled or device.type != 'cuda' or not is_lunatp_available():
         return
     try:
-        precompile_modules(modules, order, jobs, plans=plans)
+        precompile_modules(modules, jobs=jobs, plans=plans, device=device)
     except (RuntimeError, OSError) as error:
         warnings.warn(
             f'LunaTP precompile failed; the kernels left build at the first '

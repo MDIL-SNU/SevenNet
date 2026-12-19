@@ -39,7 +39,7 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
     columns = sorted({int(c) for c in columns})
     if not columns:
         raise ValueError('Expected at least one allowed species')
-    changed, created = [], []
+    changed = []
     for name, sc in model._modules.items():
         if type(sc) is PrunedSelfConnectionIntro:
             weight = sc.fc_tensor_product.weight
@@ -78,11 +78,6 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
         sc.fc_tensor_product = new
         sc.register_buffer('columns', cols)
         changed.append(name)
-        created.append(new)
-    if created:
-        from .lunatp_helper import auto_precompile_modules
-
-        auto_precompile_modules(created)
     return changed
 
 

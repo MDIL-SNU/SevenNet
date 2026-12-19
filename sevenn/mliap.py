@@ -36,8 +36,6 @@ _LOCAL_ATOM_KEYS = (
 
 
 class MLIAPWrappedConvolution(nn.Module):
-    layout_inner = 'conv'  # see inference_prepare.get_module
-
     def __init__(self, conv):
         super().__init__()
 
@@ -70,8 +68,6 @@ class MLIAPWrappedConvolution(nn.Module):
 class MLIAPWrappedFirstLayer(nn.Module):
     """Evaluate first-layer messages from local and ghost species."""
 
-    layout_inner = 'layer'
-
     def __init__(self, layer):
         super().__init__()
         self.layer = layer
@@ -87,8 +83,6 @@ class MLIAPWrappedFirstLayer(nn.Module):
 
 
 class MLIAPWrappedIrrepsLinear(nn.Module):
-    layout_inner = 'linear'
-
     def __init__(self, linear, keep_atom_types=False):
         super().__init__()
 
