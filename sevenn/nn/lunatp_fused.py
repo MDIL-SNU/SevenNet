@@ -156,6 +156,14 @@ def forward_source(op, hermite: bool = False, tune=None) -> str:
         )
         if 'weight_edge[' in src:
             raise RuntimeError('LunaTP source patch: unknown weight read')
+        # sweep all atoms per channel tile: its table rows stay in the L2 cache
+        src = _sub(
+            r'const Index node_rank = task_id / GEN_NUM_FORWARD_EXECS;\s*'
+            r'const int tile = task_id % GEN_NUM_FORWARD_EXECS;',
+            'const int tile = int(task_id / num_nodes); '
+            'const Index node_rank = task_id - Index(tile) * num_nodes;',
+            src, count=src.count('task_id / GEN_NUM_FORWARD_EXECS'),
+        )
         src = _CUBIC + src
     return src
 
@@ -319,8 +327,79 @@ def backward_source(op, hermite: bool = False, tune=None):
         )
         if 'grad_weight + wb' in src or re.search(r'[^(]weight \+ wb', src):
             raise RuntimeError('LunaTP source patch: table weight reads')
+        src = _sub(
+            r'const Index segment = segment_order\[blockIdx\.x / TILES\];\s*'
+            r'const int tile = blockIdx\.x % TILES;',
+            'const Index segments_ = gridDim.x / TILES; '
+            'const int tile = int(blockIdx.x / segments_); '
+            'const Index segment = '
+            'segment_order[blockIdx.x - Index(tile) * segments_];',
+            src, count=1,
+        )
         src = _CUBIC + src
-    return (src, *flags)
+    segmented, parts, vectorized, zero_x, zero_y = flags
+    gy_words = parts * int(op.in2_dim)  # gy_partial floats per edge
+    if zero_y:
+        src, gy_words = _narrow_gy_partials(src, int(op.in2_dim))
+        zero_y = False
+    return src, segmented, parts, vectorized, zero_x, zero_y, gy_words
+
+
+def _narrow_gy_partials(src: str, y_dim: int):
+    # a part keeps dE/dy only for the Y columns its group writes
+    store = re.compile(
+        r'const int part = (\d+) \+ tile \* \(blockDim\.x / 32\) \+ warp;'
+        r'(\s*)gy_partial\[\(int64_t\(part\) \* edges \+ e\) \* Y_DIM \+ '
+        r'(\d+)\] = (sy\d+);'
+    )
+    columns = {}
+    for m in store.finditer(src):
+        columns.setdefault(int(m.group(1)), set()).add(int(m.group(3)))
+    total = re.search(r'constexpr int PARTS = (\d+);', src)
+    if not columns or total is None:
+        raise RuntimeError('LunaTP source patch: gy partial stores')
+    bases = sorted(columns) + [int(total.group(1))]
+    layout, words = {}, 0  # base: (parts, first column, width, offset)
+    for base, end in zip(bases, bases[1:]):
+        cols = sorted(columns[base])
+        if cols != list(range(cols[0], cols[-1] + 1)):
+            raise RuntimeError('LunaTP source patch: gy partial columns')
+        layout[base] = (end - base, cols[0], len(cols), words)
+        words += (end - base) * len(cols)
+
+    def narrow(m):
+        base = int(m.group(1))
+        _, y0, width, offset = layout[base]
+        return (
+            f'const int part = {base} + tile * (blockDim.x / 32) + warp;'
+            f'{m.group(2)}gy_partial[int64_t(edges) * {offset} + '
+            f'(int64_t(part - {base}) * edges + e) * {width} + '
+            f'{int(m.group(3)) - y0}] = {m.group(4)};'
+        )
+
+    src = store.sub(narrow, src)
+    reduce = [
+        (
+            'const int64_t e_ = index / Y_DIM; '
+            'const int col_ = int(index - e_ * Y_DIM);'
+        ),
+        'float value = 0.0f;',
+    ]
+    for base, (count, y0, width, offset) in layout.items():
+        reduce.append(
+            f'if (col_ >= {y0} && col_ < {y0 + width}) '
+            f'for (int q = 0; q < {count}; ++q) value += gy_partial['
+            f'int64_t(edges) * {offset} + (int64_t(q) * edges + e_) * {width} '
+            f'+ col_ - {y0}];'
+        )
+    src = _sub(
+        r'float value = 0\.0f?;\s*for \(int p = 0; p < PARTS; \+\+p\)\s*'
+        r'value \+= gy_partial\[int64_t\(p\) \* edges \* Y_DIM \+ index\];',
+        '\n        '.join(reduce), src, count=1,
+    )
+    if re.search(r'gy_partial\[\(int64_t\(part\)|gy_partial \+', src):
+        raise RuntimeError('LunaTP source patch: gy partial stores')
+    return src, words
 
 
 def _cuda_spec(name: str, source: str, *, fast_math=False) -> kernels.KernelSpec:
@@ -556,17 +635,16 @@ def _index_order(graph):
         return cached
     tables = graph._tables[('uvu', 32)]
     seg = tables.source_segments
+
+    def arange(t):
+        return torch.arange(t.numel(), device=t.device, dtype=t.dtype)
+
     out = dataclasses.replace(
         tables,
-        node_order=torch.arange(
-            tables.node_order.numel(), device=tables.node_order.device,
-            dtype=tables.node_order.dtype,
-        ),
-        source_segments=dataclasses.replace(
-            seg, order=torch.arange(
-                seg.order.numel(), device=seg.order.device, dtype=seg.order.dtype
-            ),
-        ),
+        node_order=arange(tables.node_order),
+        # the backward without source segments (layer 0) takes this order
+        source_node_order=arange(tables.source_node_order),
+        source_segments=dataclasses.replace(seg, order=arange(seg.order)),
     )
     graph._tables[_INDEX_ORDER_KEY] = out
     return out
@@ -625,7 +703,7 @@ class _FusedConv(torch.autograd.Function):
         op = mod.convolution.tp_conv.op
         n_edge = y.shape[0]
         ext = ctx.bwd_ext
-        segmented, partials, _, zero_x, zero_y = ctx.bwd_flags
+        segmented, partials, _, zero_x, zero_y, gy_words = ctx.bwd_flags
         go = go.contiguous()
         if segmented:
             seg = g.source_segments
@@ -645,7 +723,7 @@ class _FusedConv(torch.autograd.Function):
                 gx.zero_()
         zero_y = zero_y or mod.zero_padding_grad
         gy_partial = (torch.zeros if zero_y else torch.empty)(
-            (partials, n_edge, op.in2_dim), device=x.device, dtype=x.dtype
+            gy_words * n_edge, device=x.device, dtype=x.dtype
         )
         gr_partial = x.new_zeros((partials, n_edge))
         n_rows = wbuf.shape[0] // 2
@@ -830,7 +908,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         if order is not None:
             y, r, rid = y[order], r[order], rid[order]
         num_outputs = x.shape[0]
-        if self.index_order and not self.convolution.tp_conv.op.forward_degree_tiers:
+        if self.index_order:
             tables = _index_order(graph)
             num_outputs = data.get(KEY.MLIAP_OWNED_OUTPUT, num_outputs)
         data[self.key_x] = _FusedConv.apply(
