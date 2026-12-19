@@ -12,7 +12,7 @@ import dataclasses
 import os
 import time
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import nn
@@ -23,6 +23,9 @@ from sevenn.nn.lunatp_helper import (
     LunaTPConvolution,
     _make_graph,
 )
+
+if TYPE_CHECKING:
+    from sevenn.nn.inference_prepare import PreparedModel
 
 
 def _walk_tensors(obj, out: list[torch.Tensor], seen: set) -> None:
@@ -147,7 +150,7 @@ def _pad_graph(graph, num_segments: int):
 
 
 class MLIAPCudaGraph:
-    """Run a serial model with local ghost owners and optional CUDA replay."""
+    """Run a prepared model with local ghost owners and optional CUDA replay."""
 
     # room above the sizes at capture
     # edges: E / EDGE_ROOM (at least MIN_EDGE_ROOM); halved (down to
@@ -168,29 +171,19 @@ class MLIAPCudaGraph:
 
     def __init__(
         self,
-        model: nn.Module,
-        device: torch.device,
-        cutoff: float,
+        prepared: PreparedModel,
         dtype: torch.dtype = torch.float32,
         verbose: bool = False,
-        modal: str | None = None,
         replay: bool = True,
     ):
-        self.model = model
-        self.device = device
-        self.cutoff = float(cutoff)
+        self.prepared = prepared
+        self.model = model = prepared.model
+        self.device = device = prepared.device
+        self.cutoff = prepared.cutoff
+        self.modal = prepared.modal
         self.dtype = dtype
         self.verbose = verbose or os.getenv('SEVENN_MLIAP_GRAPH_VERBOSE') == '1'
         self.enabled = device.type == 'cuda'
-        if model.eval_type_map:
-            model.z_to_onehot_tensor = model.z_to_onehot_tensor.to(device)
-        self._modal_type = None
-        if modal is not None and model.modal_map:
-            # A CUDA index vector avoids copying a scalar index to the host.
-            self._modal_type = torch.tensor(
-                [model.modal_map[modal]], dtype=torch.int64, device=device
-            )
-            model.eval_modal_map = False
         self.eager_fold = not replay or os.getenv('SEVENN_MLIAP_FOLD_EAGER') == '1'
         self.n_captures = 0
         self.n_replays = 0
@@ -231,9 +224,9 @@ class MLIAPCudaGraph:
         for conv in fused:
             conv.zero_padding_grad = self._skip_padding
         self._unique_all = False
-        # species self connection pruned to the species seen so far
-        # (lunatp_fused.specialize_fused_species); a new species prunes again
-        self._prune = bool(getattr(model, 'prune_species', False))
+        self._prune = prepared.prune_species
+        self._species_every_step = not prepared.species_grow_only
+        prepared.add_invalidation_listener(self.invalidate)
         self._owner_buf = None
         # the step bookkeeping as one kernel (built by LunaEquivariance's JIT)
         self._prep = None
@@ -244,7 +237,6 @@ class MLIAPCudaGraph:
                 self._prep = _load_prep_kernel()
             except (ImportError, OSError, RuntimeError) as e:
                 warnings.warn(f'ML-IAP step kernel not built: {e}')
-        self._allowed = torch.zeros(256, dtype=torch.bool, device=device)
 
     def _tick(self, phase: str, since: float) -> float:
         if self._times is None:
@@ -304,9 +296,10 @@ class MLIAPCudaGraph:
         else:
             flags.zero_()
         self._prep.sevenn_mliap_prep(
-            recv, pair_i, pair_j, elems, self._allowed, entry['edge_index'],
-            entry['cand'], flags, self._token, nlocal, npairs,
-            entry['num_fake'], nlocal // 4 if self._fused else 0, self._prune,
+            recv, pair_i, pair_j, elems, self.prepared.species_mask,
+            entry['edge_index'], entry['cand'], flags, self._token,
+            nlocal, npairs, entry['num_fake'],
+            nlocal // 4 if self._fused else 0, self._prune,
         )
         foreign, changed, unseen, near = flags.tolist()  # the one host sync
         reorder = False
@@ -347,12 +340,14 @@ class MLIAPCudaGraph:
             src = owner.index_select(0, pair_j.to(torch.int64))
             unseen = foreign
             if self._prune:
-                unseen = (~self._allowed[elems.to(torch.int64)]).any()
+                unseen = (
+                    ~self.prepared.species_mask[elems.to(torch.int64)]
+                ).any()
         if self.eager_fold:
             if bool(foreign):
                 return self._disable('a ghost atom is owned by another rank')
-            if self._prune and bool(unseen):
-                self._new_species(elems)
+            if self._prune and (bool(unseen) or self._species_every_step):
+                self._species(elems)
             return self._eager(lmp_data, nlocal, pair_i, src, elems)
 
         if fits:
@@ -373,9 +368,13 @@ class MLIAPCudaGraph:
             t = self._tick('edges', t)
             if flags[0]:
                 return self._disable('a ghost atom is owned by another rank')
-            if self._prune and flags[2]:
-                self._new_species(elems)
+            if (
+                self._prune and (flags[2] or self._species_every_step)
+                and self._species(elems)
+            ):
                 fits = False  # other weights: capture again
+            if not fits:
+                pass
             elif self._fused and flags[3]:
                 fits = False  # other launch order: capture again
             elif flags[1] and not self._refresh(entry, cand, npairs):
@@ -383,8 +382,8 @@ class MLIAPCudaGraph:
             t = self._tick('refresh', t)
         elif bool(foreign):
             return self._disable('a ghost atom is owned by another rank')
-        elif self._prune and bool(unseen):
-            self._new_species(elems)
+        elif self._prune and (bool(unseen) or self._species_every_step):
+            self._species(elems)
         if not fits:
             if entry is not None and entry['nlocal'] == nlocal:
                 self._edge_room = max(self.MIN_EDGE_ROOM_DIV, self._edge_room // 2)
@@ -456,8 +455,8 @@ class MLIAPCudaGraph:
             KEY.ATOMIC_NUMBERS: elems.to(torch.int64),
             KEY.NUM_ATOMS: torch.tensor(nlocal, dtype=torch.int64, device=dev),
         }
-        if self._modal_type is not None:
-            data[KEY.MODAL_TYPE] = self._modal_type
+        if self.modal is not None:
+            data[KEY.DATA_MODALITY] = self.modal
         output = self.model(data)
         e_atoms = output[KEY.ATOMIC_ENERGY].view(-1)
         e_total = e_atoms.sum()
@@ -469,19 +468,18 @@ class MLIAPCudaGraph:
         return True
 
     # ---- helpers -----------------------------------------------------------
-    def _new_species(self, elems) -> None:
-        from sevenn.nn.lunatp_fused import specialize_fused_species
-
-        self._allowed[elems.to(torch.int64)] = True
-        numbers = torch.nonzero(self._allowed).view(-1).tolist()
-        names = specialize_fused_species(
-            self.model, [self.model.type_map[z] for z in numbers]
-        )
+    def _species(self, elems) -> bool:
+        if not self.prepared.on_species(elems):
+            return False
         if self.verbose:
             print(
-                f'[SevenNet] self connection of {len(names)} layers pruned to '
-                f'atomic numbers {numbers}', flush=True,
+                '[SevenNet] model specialized for atomic numbers '
+                f'{sorted(self.prepared.species)}', flush=True,
             )
+        return True
+
+    def invalidate(self) -> None:
+        self._entry = None
 
     def _disable(self, why: str) -> bool:
         self.enabled = False
@@ -635,8 +633,8 @@ class MLIAPCudaGraph:
                 KEY.ATOMIC_NUMBERS: z,
                 KEY.NUM_ATOMS: num_atoms,
             }
-            if self._modal_type is not None:
-                data[KEY.MODAL_TYPE] = self._modal_type
+            if self.modal is not None:
+                data[KEY.DATA_MODALITY] = self.modal
             if topology is not None:
                 data[PREPARED_GRAPH_KEY] = topology
             output = self.model(data)

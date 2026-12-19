@@ -18,7 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - On CUDA with CuPy installed, ASE evaluates standalone radial tables with the CuPy kernel that ML-IAP uses.
-- `fused=True` warns in ASE when no convolution is covered.
+- `fused=True` warns in ASE when no convolution is covered, and an unsupported `--fused` potential warns in ML-IAP instead of being ignored silently.
 - The default dtype of the rescale layer is changed to double precision. Use the `SEVENN_SHIFT_SCALE_DTYPE` environment variable for backward single-precision compatibility.
 - The recommended LAMMPS ML-IAP version is bumped to `stable_22Jul2025_update4`.
 

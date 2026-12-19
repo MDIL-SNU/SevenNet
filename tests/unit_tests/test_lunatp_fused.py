@@ -8,14 +8,14 @@ from _mliap_fixture import (
     compute_graph,
     cutoff,
     evaluate,
-    graph_model,
     moved,
+    prepared_model,
     reference,
+    replay_graph,
     save_checkpoint,
 )
 
 from sevenn.calculator import SevenNetCalculator
-from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
 from sevenn.nn.lunatp_helper import is_lunatp_available
 
 pytestmark = pytest.mark.skipif(
@@ -23,22 +23,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _fused_graph(cp, knots=0):
-    from sevenn.nn.inference_specialization import fold_modal
-    from sevenn.nn.lunatp_fused import collapse_first_layer, fuse_radial_conv
-    from sevenn.util import model_from_checkpoint
-
-    model = graph_model(cp, enable_lunatp=True)
-    names = fuse_radial_conv(model, knots=knots)
-    modal = MODAL if model.modal_map else None
-    if modal is not None:
-        fold_modal(model, modal)
-    if knots:
-        reference, _ = model_from_checkpoint(str(cp))
-        reference.delete_module_by_key('force_output')
-        names = names + collapse_first_layer(model, reference, modal)
-    model.prune_species = True
-    return MLIAPCudaGraph(model, torch.device('cuda'), cutoff, modal=modal), names
+def _fused_graph(cp, knots=0, modal=None):
+    prepared = prepared_model(
+        cp, modal, enable_lunatp=True, fused=True,
+        radial_table=bool(knots), radial_knots=knots or None,
+    )
+    assert prepared.prune_species
+    return replay_graph(prepared), prepared.fused
 
 
 @pytest.mark.parametrize('self_connection, knots', [('linear', 0), ('nequip', 4096)])
@@ -48,7 +39,7 @@ def test_fused_mliap_cuda_graph(tmp_path, self_connection, knots):
     atoms = atoms_with_ghosts()
     if knots:
         atoms.symbols[:4] = 'NaClNaCl'
-    graph, names = _fused_graph(cp, knots=knots)
+    graph, names = _fused_graph(cp, knots=knots, modal=modal)
     ref = reference(cp, modal)
     assert names
     for step in range(4):

@@ -7,7 +7,8 @@ from test_model import cutoff, get_model_config
 import sevenn
 from sevenn.calculator import SevenNetCalculator
 from sevenn.model_build import build_E3_equivariant_model
-from sevenn.util import chemical_species_preprocess, model_from_checkpoint
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
+from sevenn.util import chemical_species_preprocess
 
 MODAL = 'mpa'
 
@@ -64,11 +65,18 @@ def assert_efs(actual, expected):
         np.testing.assert_allclose(value, ref, rtol=1e-5, atol=atol)
 
 
-def graph_model(path, enable_lunatp=False):
-    model, _ = model_from_checkpoint(str(path), enable_lunatp=enable_lunatp)
-    model.set_is_batch_data(False)
-    model.delete_module_by_key('force_output')
-    return model.requires_grad_(False).cuda().eval()
+def prepared_model(path, modal=None, **options):
+    options = {'fused': False, 'radial_table': False, **options}
+    return prepare_inference(
+        str(path), InferenceOptions(modal=modal, **options), 'cuda',
+        force_output=False,
+    )
+
+
+def replay_graph(prepared):
+    from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
+
+    return MLIAPCudaGraph(prepared)
 
 
 def compute_graph(graph, atoms, index_dtype=np.int32):

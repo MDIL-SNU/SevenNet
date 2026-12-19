@@ -7,15 +7,14 @@ from _mliap_fixture import (
     assert_efs,
     atoms_with_ghosts,
     compute_graph,
-    cutoff,
     evaluate,
-    graph_model,
     moved,
+    prepared_model,
     reference,
+    replay_graph,
     save_checkpoint,
 )
 
-from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
 from sevenn.nn.lunatp_helper import is_lunatp_available
 
 pytestmark = pytest.mark.skipif(
@@ -26,8 +25,9 @@ pytestmark = pytest.mark.skipif(
 def _graph(cp, backend, modal=None):
     if backend == 'lunatp' and not is_lunatp_available():
         pytest.skip('LunaTP not available')
-    model = graph_model(cp, enable_lunatp=backend == 'lunatp')
-    return MLIAPCudaGraph(model, torch.device('cuda'), cutoff, modal=modal)
+    return replay_graph(
+        prepared_model(cp, modal, enable_lunatp=backend == 'lunatp')
+    )
 
 
 @pytest.mark.parametrize('backend, modal', [('e3nn', None), ('lunatp', MODAL)])
