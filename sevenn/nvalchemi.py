@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,8 +9,7 @@ import torch
 from torch import nn
 
 import sevenn._keys as key
-from sevenn.nn.radial_table import supports_radial_table, tabulate_radial
-from sevenn.util import load_checkpoint
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 
 try:
     from nvalchemi.data import AtomicData, Batch
@@ -54,39 +52,24 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
         device: torch.device | str = 'auto',
     ) -> None:
         super().__init__()
-        if device == 'auto':
-            device = 'cuda' if torch.cuda.is_available() else 'cpu'
-        if isinstance(model, (str, Path)):
-            checkpoint = load_checkpoint(model).compact_for_inference()
-            model = checkpoint.build_model(
+        prepared = prepare_inference(
+            model,
+            InferenceOptions(
                 enable_cueq=enable_cueq,
                 enable_flash=enable_flash,
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
-            )
-            model.requires_grad_(False)
-
-        if not model.type_map:
-            raise ValueError('type_map is missing')
-        if model.cutoff == 0.0:
-            raise ValueError('Model cutoff seems not initialized')
-        if model.modal_map:
-            available = list(model.modal_map)
-            if not modal:
-                raise ValueError(f'modal argument missing (avail: {available})')
-            if modal not in model.modal_map:
-                raise ValueError(f'unknown modal {modal} (not in {available})')
-        elif modal:
-            warnings.warn(
-                f'modal={modal} is ignored as model has no modal_map', stacklevel=2
-            )
-
-        model.eval_type_map = True
-        model.set_is_batch_data(True)
-        self.model = model.to(device)
-        self.modal = modal if model.modal_map else None
-        if radial_table and supports_radial_table(self.model):
-            tabulate_radial(self.model)
+                modal=modal,
+                fused=False,
+                radial_table=None if radial_table else False,
+                cuda_graph=False,
+            ),
+            device,
+            batch=True,
+            convert_instance=True,
+        )
+        self.model = model = prepared.model
+        self.modal = prepared.modal
 
         self.model_config = ModelConfig(
             outputs=frozenset({'energy', 'forces', 'stress'}),

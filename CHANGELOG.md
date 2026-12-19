@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - `SEVENN_MLIAP_MEMORY_REPORT=1` reports peak Torch GPU memory. `SEVENN_CUDA_MEMORY_FRACTION` limits per-process allocation.
 
 ### Changed
+- ASE, ML-IAP, TorchSim and ALCHEMI prepare models for inference through `sevenn.nn.inference_prepare`, with the same options and defaults.
 - On CUDA with CuPy installed, ASE evaluates standalone radial tables with the CuPy kernel that ML-IAP uses.
 - `fused=True` warns in ASE when no convolution is covered, and an unsupported `--fused` potential warns in ML-IAP instead of being ignored silently.
 - The default dtype of the rescale layer is changed to double precision. Use the `SEVENN_SHIFT_SCALE_DTYPE` environment variable for backward single-precision compatibility.

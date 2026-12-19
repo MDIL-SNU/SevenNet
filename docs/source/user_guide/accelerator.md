@@ -157,6 +157,12 @@ Hermite interpolation. Interpolation also works as a separate radial operation.
 The default grid starts at 0 Å and uses 0.002 Å spacing.
 With a positive first knot, shorter distances use cubic extrapolation.
 
+ASE, LAMMPS ML-IAP, TorchSim and ALCHEMI share these defaults:
+
+- Radial interpolation for compatible models built from a checkpoint.
+- Fused kernels for LunaTP checkpoints on CUDA (ASE and ML-IAP).
+- CUDA Graph replay in ASE and single-rank ML-IAP, except with FlashTP.
+
 On CUDA, a radial table outside the fused kernels uses a CuPy kernel when
 CuPy is installed.
 
