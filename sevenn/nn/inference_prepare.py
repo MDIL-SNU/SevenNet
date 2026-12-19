@@ -285,7 +285,6 @@ class FusedRadial(RadialStrategy):
             context.model, context.build_reference, context.modal,
             options.radial_knots if options.radial_table else 0,
             options.radial_r_min, first=options.fused_first_layer,
-            config=context.config,
         )
         if not names:
             if context.requested.fused:

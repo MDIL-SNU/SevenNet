@@ -1,3 +1,4 @@
+import _thread
 import shutil
 import sys
 import threading
@@ -93,6 +94,27 @@ def test_failed_build_is_retryable(ninja, cache, monkeypatch):
     assert not [p for p in good.directory.iterdir() if p.suffix != '.lock']
     kernels.build([good])
     assert kernels.bind(good).value() == 5
+
+
+def test_collect_is_limited_to_its_thread(ninja):
+    values = []
+    with kernels.collect() as requests:
+        thread = threading.Thread(
+            target=lambda: values.append(kernels.load(_spec(16)).value())
+        )
+        thread.start()
+        thread.join()
+        assert values == [16] and not len(requests)
+
+        # a thread that Python did not start, as those of autograd
+        done = threading.Event()
+
+        def backward():
+            values.append(kernels.deferring())
+            done.set()
+
+        _thread.start_new_thread(backward, ())
+        assert done.wait(60) and values[-1]
 
 
 def test_build_for_finds_kernels_by_running(ninja):

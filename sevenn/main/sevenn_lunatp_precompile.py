@@ -2,8 +2,8 @@ import argparse
 
 description = (
     'build the LunaTP kernels of a checkpoint in parallel before the first '
-    'calculation. Run it in the environment of the later calculations, since '
-    'the kernel cache key includes the Python environment and LD_LIBRARY_PATH'
+    'calculation. Run it with the Python, PyTorch, compilers and GPU '
+    'architecture of the later calculations: the kernel cache is keyed on them'
 )
 
 
@@ -22,9 +22,15 @@ def add_args(parser):
     )
     ag.add_argument(
         '--max_workers',
-        help='processes building kernels. Default is min(16, available CPUs)',
+        help='compilers running at a time. Default is min(16, available CPUs)',
         type=int,
         default=None,
+    )
+    ag.add_argument(
+        '--wide',
+        help='also build the fused kernels with 64-bit offsets, which are '
+        'otherwise built when a system needs them (billions of edge features)',
+        action='store_true',
     )
     widths = ag.add_mutually_exclusive_group()
     widths.add_argument(
@@ -49,7 +55,7 @@ def run(args):
     if not precompile(
         args.checkpoint, order=order, max_workers=args.max_workers,
         species_widths=args.species_widths,
-        all_species_widths=args.all_species_widths,
+        all_species_widths=args.all_species_widths, wide=args.wide,
     ):
         raise SystemExit('LunaTP kernels could not be precompiled')
     print(f'LunaTP kernels ready in {time.perf_counter() - start:.1f} s')

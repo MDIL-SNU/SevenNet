@@ -90,6 +90,21 @@ def test_fused_edge_geometry():
     assert torch.allclose(g.double(), g64, atol=1e-5 * float(g64.abs().max()))
 
 
+def test_fused_backward_requests_its_stream_pool(monkeypatch):
+    from LunaEquivariance.utils.streams import get_stream_pool
+
+    from sevenn.nn import kernels, lunatp_fused
+
+    source = 'pybind11::class_<SourceStreams>(m, "_Streams");'
+    monkeypatch.setattr(
+        lunatp_fused, 'backward_source', lambda op, hermite: (source, False, 1)
+    )
+    get_stream_pool.cache_clear()
+    with kernels.collect() as requests:
+        lunatp_fused._load_fused_conv(None, 'bwd', True)
+    assert 'auxiliary_streams' in {plan.spec.name for plan in requests}
+
+
 def test_default_fused_calculator(tmp_path):
     from sevenn.nn.lunatp_fused import (
         FusedFirstLayer,

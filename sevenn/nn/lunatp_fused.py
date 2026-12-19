@@ -369,8 +369,8 @@ def _load_fused_conv(op, stage, hermite, *, wide=False):
         'using WeightIndex = uint32_t;\n'
         + source
     )
-    if '.def("set_stream_pool"' in source:
-        get_stream_pool()
+    if '.def("set_stream_pool"' in source or '"_Streams"' in source:
+        kernels.declare(get_stream_pool())
     ext = _load_cuda(name, source, fast_math=True, setup=install_stream_pool)
     return ext, flags
 
@@ -1242,15 +1242,11 @@ def fuse_radial_conv(
     return changed
 
 
-def prepare_fused_inference(
-    model, build_reference, modal, knots, r_min, first=True, *, config=None,
-):
+def prepare_fused_inference(model, build_reference, modal, knots, r_min, first=True):
     names = fuse_radial_conv(model, knots=knots, r_min=r_min)
     if names:
         from .inference_specialization import fold_modal
 
-        if config is not None:
-            model._lunatp_precompile_config = config
         if modal is not None and model.modal_map:
             names += fold_modal(model, modal)
         if knots != 0 and first:

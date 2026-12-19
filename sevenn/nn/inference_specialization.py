@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from math import prod
 
 import torch
+from e3nn.o3 import Linear
 from torch import nn
 
 import sevenn._keys as KEY
@@ -38,8 +39,7 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
     columns = sorted({int(c) for c in columns})
     if not columns:
         raise ValueError('Expected at least one allowed species')
-    config = getattr(model, '_lunatp_precompile_config', None)
-    changed = []
+    changed, created = [], []
     for name, sc in model._modules.items():
         if type(sc) is PrunedSelfConnectionIntro:
             weight = sc.fc_tensor_product.weight
@@ -59,12 +59,6 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
                 del sc.columns, sc._full
                 changed.append(name)
             continue
-        if config is not None:
-            from .lunatp_helper import precompile_species_width
-
-            precompile_species_width(config, len(columns))
-            config = None
-
         ref = old.weight
         new = _self_connection_for_species(sc, len(columns))
         new = new.to(ref.device, ref.dtype)
@@ -84,6 +78,11 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
         sc.fc_tensor_product = new
         sc.register_buffer('columns', cols)
         changed.append(name)
+        created.append(new)
+    if created:
+        from .lunatp_helper import auto_precompile_modules
+
+        auto_precompile_modules(created)
     return changed
 
 
@@ -129,9 +128,17 @@ def fold_modal(model: nn.Module, modal: str) -> list[str]:
             values, scale = paths[ins.i_in, ins.i_out]
             weights.copy_(values.view_as(weights) * (scale / ins.path_weight))
 
-        zero = ref.new_zeros((1, irreps_in.dim + lin.num_modalities))
+        zero = ref.new_zeros(
+            (1, irreps_in.dim + lin.num_modalities), device='cpu'
+        )
         zero[0, irreps_in.dim + index] = 1
-        bias = old(zero).squeeze(0)
+        # e3nn on the CPU: a model is prepared before its kernels are built
+        exact = Linear(lin.irreps_in, lin.irreps_out, **lin.linear_kwargs)
+        exact.to(ref.dtype)
+        exact.weight.copy_(ref)
+        if exact.bias.numel():
+            exact.bias.copy_(old.bias)
+        bias = exact(zero).squeeze(0).to(ref.device)
         new.requires_grad_(False)
         lin.__class__ = ModalFoldedLinear
         lin.linear = new

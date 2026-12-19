@@ -1,6 +1,7 @@
 """The one place where SevenNet patches LunaEquivariance (see install)."""
 from __future__ import annotations
 
+import functools
 import inspect
 import sys
 import threading
@@ -18,6 +19,7 @@ _LOAD_EXTENSION_PARAMETERS = (
 _EXTENSION_HEADER = '#include <torch/extension.h>'
 _LEAN_HEADERS = '#include <torch/types.h>\n#include <torch/csrc/utils/pybind.h>'
 _GRAPH_BUILD_LOCK = threading.Lock()
+_PROBING = threading.local()
 
 
 class UnsupportedLunaEquivariance(ImportError):
@@ -64,12 +66,55 @@ def kernel_spec(
 
 def load_extension(name, **kwargs):
     # jit.load_extension keys on sys.version and builds one kernel per call
-    return kernels.load(kernel_spec(name, **kwargs))
+    spec = kernel_spec(name, **kwargs)
+    if getattr(_PROBING, 'on', False) and kernels.deferring():
+        plan = kernels.plan(spec)
+        if not plan.is_built():
+            raise kernels.Unbuilt(plan)
+    return kernels.load(spec, declare=False)
+
+
+class _Deferred:
+    def __init__(self, resolve):
+        self.__dict__.update(_resolve=resolve, _value=None)
+
+    def __getattr__(self, name):
+        if name.startswith('__') and name.endswith('__'):
+            raise AttributeError(name)
+        if self._value is None:
+            value = self._resolve()
+            self.__dict__.update(
+                (k, v) for k, v in vars(value).items() if not k.startswith('__')
+            )
+            self.__dict__['_value'] = value
+        return getattr(self._value, name)
+
+
+def _deferrable(loader):
+    # the loaders read the module at once, which a deferred kernel cannot give
+    @functools.wraps(loader)
+    def load(name_prefix, source, **kwargs):
+        if not kernels.deferring():
+            return loader(name_prefix, source, **kwargs)
+        if 'LUNAEQ_AUXILIARY_STREAMS' in source:
+            from LunaEquivariance.utils.streams import get_stream_pool
+
+            kernels.declare(get_stream_pool())
+        resolve = functools.partial(loader, name_prefix, source, **kwargs)
+        _PROBING.on = True
+        try:
+            return resolve()
+        except kernels.Unbuilt:
+            return _Deferred(resolve)
+        finally:
+            _PROBING.on = False
+
+    return load
 
 
 def install() -> None:
     """Route the kernels of LunaEquivariance through sevenn.nn.kernels."""
-    from LunaEquivariance.utils import jit
+    from LunaEquivariance.utils import extension, jit
 
     original = jit.load_extension
     if original is load_extension:
@@ -80,19 +125,25 @@ def install() -> None:
             f'LunaEquivariance {installed} is installed, but SevenNet supports '
             f'only {", ".join(SUPPORTED_VERSIONS)} (see sevenn/nn/_lunaeq_compat.py)'
         )
-    parameters = tuple(inspect.signature(original).parameters)
-    if parameters != _LOAD_EXTENSION_PARAMETERS:
-        raise UnsupportedLunaEquivariance(
-            'LunaEquivariance.utils.jit.load_extension has an unexpected '
-            f'signature {parameters}'
-        )
-    jit.load_extension = load_extension
+    replaced = {original: load_extension}
+    expected = {original: _LOAD_EXTENSION_PARAMETERS}
+    for loader in (extension.load_tp_extension, extension.load_cuda_extension):
+        replaced[loader] = _deferrable(loader)
+        expected[loader] = ('name_prefix', 'source')
+    for function, names in expected.items():
+        parameters = tuple(inspect.signature(function).parameters)
+        if parameters[:len(names)] != names:
+            raise UnsupportedLunaEquivariance(
+                f'LunaEquivariance {function.__name__} has an unexpected '
+                f'signature {parameters}'
+            )
+    # LunaEquivariance imports the loaders by name: rebind every reference
     for module_name, module in list(sys.modules.items()):
         if module is None or not module_name.startswith('LunaEquivariance.'):
             continue
         for attribute, value in list(vars(module).items()):
-            if value is original:
-                setattr(module, attribute, load_extension)
+            if inspect.isfunction(value) and value in replaced:
+                setattr(module, attribute, replaced[value])
 
 
 def make_graph(edge_src, edge_dst, num_nodes, segment_edges=0):

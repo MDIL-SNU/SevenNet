@@ -109,8 +109,8 @@ class Requests:
 
     def __init__(self, defer: bool = True) -> None:
         self.defer = defer
+        self.thread = threading.current_thread()
         self._plans: dict[str, Plan] = {}
-        self._handles: list[_Deferred] = []
 
     def __iter__(self) -> Iterator[Plan]:
         return iter(list(self._plans.values()))
@@ -125,10 +125,6 @@ class Requests:
     def missing(self) -> list[Plan]:
         return [plan for plan in self if not plan.is_built()]
 
-    def bind(self) -> None:
-        for handle in self._handles:
-            handle._bind()
-
 
 class _Deferred:
     def __init__(self, plan: Plan, setup: Callable[[ModuleType], Any] | None):
@@ -140,9 +136,8 @@ class _Deferred:
         with self._lock:
             if self._module is None:
                 plan = self._plan
-                if not plan.is_built() and any(r.defer for r in _COLLECTORS):
-                    for requests in _COLLECTORS:
-                        requests._plans.setdefault(plan.digest, plan)
+                _record(plan)
+                if not plan.is_built() and deferring():
                     raise Unbuilt(plan)
                 module = _load(plan, self._setup)
                 self.__dict__.update(
@@ -384,6 +379,19 @@ def bind(plan: Plan) -> ModuleType:
     return module
 
 
+def _collectors() -> list[Requests]:
+    thread = threading.current_thread()
+    # autograd loads the backward kernels in threads that Python did not start
+    if isinstance(thread, threading._DummyThread):
+        return list(_COLLECTORS)
+    return [requests for requests in _COLLECTORS if requests.thread is thread]
+
+
+def _record(item: Plan) -> None:
+    for requests in _collectors():
+        requests._plans.setdefault(item.digest, item)
+
+
 def _load(plan: Plan, setup: Callable[[ModuleType], Any] | None) -> ModuleType:
     build([plan], jobs=1)
     try:
@@ -396,24 +404,36 @@ def _load(plan: Plan, setup: Callable[[ModuleType], Any] | None) -> ModuleType:
     return module
 
 
-def load(spec: KernelSpec, setup: Callable[[ModuleType], Any] | None = None):
+def load(
+    spec: KernelSpec,
+    setup: Callable[[ModuleType], Any] | None = None,
+    *,
+    declare: bool = True,
+):
     """plan, build and bind spec; inside collect() only record the plan."""
     item = plan(spec)
-    defer = False
-    for requests in _COLLECTORS:
-        requests._plans.setdefault(item.digest, item)
-        defer = defer or requests.defer
-    if not defer:
+    if not deferring():
+        _record(item)
         return _load(item, setup)
     if str(item.library) in _BOUND or item.is_built():
+        _record(item)
         try:
             return _load(item, setup)
         except Unbuilt:  # raised by setup
             pass
-    handle = _Deferred(item, setup)
-    for requests in _COLLECTORS:
-        requests._handles.append(handle)
-    return handle
+    if declare:
+        _record(item)
+    return _Deferred(item, setup)
+
+
+def declare(kernel) -> None:
+    """Record a kernel that load(declare=False) returned."""
+    if isinstance(kernel, _Deferred) and kernel._module is None:
+        _record(kernel._plan)
+
+
+def deferring() -> bool:
+    return any(requests.defer for requests in _collectors())
 
 
 @contextmanager

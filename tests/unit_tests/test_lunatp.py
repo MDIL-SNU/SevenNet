@@ -1,6 +1,7 @@
 # TODO: add gradient test from total loss after double precision.
 #       so far, it is empirically checked by seeing learning curves
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -336,7 +337,7 @@ def test_precompile_covers_calculator(tmp_path, monkeypatch):
     cp_path = str(tmp_path / 'cp.pth')
     torch.save({'model_state_dict': model.state_dict(), 'config': cfg}, cp_path)
 
-    assert precompile(cp_path, species_widths=(1,))
+    assert precompile(cp_path, species_widths=(1,), wide=True)
     built = set(tmp_path.rglob('*.so'))
     assert any('fused_fwd_fp32_wide' in f.name for f in built)
     assert any('fused_fwd_herm_wide' in f.name for f in built)
@@ -346,6 +347,40 @@ def test_precompile_covers_calculator(tmp_path, monkeypatch):
     )
     added = set(tmp_path.rglob('*.so')) - built
     assert not added, f'kernels built after precompile: {sorted(added)}'
+
+
+_RECORDED_CALLS = """
+import json
+import sys
+from ase import Atoms
+from ase.build import bulk
+from sevenn.calculator import SevenNetCalculator
+from sevenn.nn import kernels
+
+dimer = Atoms('Na2', positions=[[0, 0, 0], [0, 0, 2.4]])
+crystal = bulk('NaCl', 'rocksalt', a=4.0, cubic=True)
+with kernels.collect(defer=False) as requests:
+    for fused, radial in ((True, True), (True, False), (False, False)):
+        calc = SevenNetCalculator(
+            sys.argv[1], enable_lunatp=True, fused=fused, radial_table=radial,
+        )
+        assert bool(calc.fused) == fused
+        for atoms in (dimer, crystal):
+            calc.calculate(atoms)
+print(json.dumps({plan.digest: plan.spec.name for plan in requests}))
+"""
+
+_RECORDED_PRECOMPILE = """
+import json
+import sys
+from sevenn.nn import kernels
+from sevenn.nn.lunatp_helper import precompile
+
+with kernels.collect(defer=False) as requests:
+    assert precompile(sys.argv[1], skip_done=False, species_widths=(1,))
+assert not requests.missing()
+print(json.dumps({plan.digest: plan.spec.name for plan in requests}))
+"""
 
 
 _LOAD_EQU_NORM = """
@@ -467,37 +502,47 @@ def test_no_fallback(monkeypatch):
 def test_auto_precompile_runs_once(tmp_path, monkeypatch, capsys):
     import sevenn.nn.lunatp_helper as helper
 
-    popen = Mock()
-    popen.return_value.wait.return_value = 0
-    monkeypatch.setattr(helper.subprocess, 'Popen', popen)
-    monkeypatch.setattr(
-        helper.kernels, '_compiler_identity', Mock(return_value=('cc', '1.0'))
-    )
+    build = Mock()
+    monkeypatch.setattr(helper, '_precompile', build)
     monkeypatch.setenv('LUNAEQ_CACHE_DIR', str(tmp_path))
     monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '3')
     cfg = get_model_config()
 
     helper.auto_precompile({**cfg, KEY.RANDOM_SEED: 42, KEY.CONV_DENOMINATOR: 4.0})
-    assert popen.call_count == 3
+    assert build.call_count == 1
+    assert build.call_args.args[1:] == (1, 3, True, [], False)
+    assert 'building kernels, 3 at a time' in capsys.readouterr().err
     helper.auto_precompile(cfg)
-    assert popen.call_count == 3
+    assert build.call_count == 1
     helper.auto_precompile({**cfg, 'lmax': 3})
-    assert popen.call_count == 6
-    helper.precompile_species_width(cfg, 1)
-    after_width = popen.call_count
-    assert 6 < after_width <= 9
+    assert build.call_count == 2
+    assert helper.precompile(cfg, species_widths=(1,))
+    assert build.call_count == 3
+    assert build.call_args.args[1:] == (1, None, False, [1], False)
     assert 'species width 1' in capsys.readouterr().err
-    helper.precompile_species_width(cfg, 1)
-    assert popen.call_count == after_width
+    assert helper.precompile(cfg, species_widths=(1,))
+    assert build.call_count == 3
+    assert helper.precompile(cfg, wide=True)
+    assert build.call_args.args[1:] == (1, None, False, [], True)
+    assert helper.precompile(cfg, species_widths=(1,), wide=True)
+    assert build.call_count == 4
     monkeypatch.setenv('LD_LIBRARY_PATH', '/opt/another-env')
     helper.auto_precompile(cfg)
-    assert popen.call_count == after_width
+    assert build.call_count == 4
     monkeypatch.setenv('CPATH', '/opt/another-env/include')
     helper.auto_precompile(cfg)
-    assert popen.call_count == after_width + 3
+    assert build.call_count == 5
+    with helper.no_auto_precompile():
+        helper.auto_precompile({**cfg, 'lmax': 1})
     monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '0')
     helper.auto_precompile({**cfg, 'lmax': 1})
-    assert popen.call_count == after_width + 3
+    assert build.call_count == 5
+    build.side_effect = RuntimeError('out of memory')
+    with pytest.warns(UserWarning, match='out of memory'):
+        assert not helper.precompile({**cfg, 'lmax': 1})
+    build.side_effect = None
+    assert helper.precompile({**cfg, 'lmax': 1})
+    assert build.call_count == 7
 
 
 @pytest.mark.skipif(not is_lunatp_available(), reason='lunatp not available')
