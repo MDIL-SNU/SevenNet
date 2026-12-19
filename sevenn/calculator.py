@@ -17,6 +17,7 @@ import sevenn._keys as KEY
 import sevenn.util as util
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 from sevenn.atom_graph_data import AtomGraphData
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.nn.sequential import AtomGraphSequential
 from sevenn.train.dataload import unlabeled_atoms_to_graph
 
@@ -248,82 +249,48 @@ class SevenNetCalculator(Calculator):
                 )
             raise ValueError(f'file_type not in {allowed_file_types}')
 
-        enable_cueq = os.getenv('SEVENNET_ENABLE_CUEQ') == '1' or enable_cueq
-        enable_flash = os.getenv('SEVENNET_ENABLE_FLASH') == '1' or enable_flash
-        enable_oeq = os.getenv('SEVENNET_ENABLE_OEQ') == '1' or enable_oeq
-        enable_lunatp = os.getenv('SEVENNET_ENABLE_LUNATP') == '1' or enable_lunatp
-
-        if not (enable_cueq or enable_flash or enable_oeq or enable_lunatp):
+        options = InferenceOptions.from_ase(
+            enable_cueq=enable_cueq,
+            enable_flash=enable_flash,
+            enable_oeq=enable_oeq,
+            enable_lunatp=enable_lunatp,
+            modal=modal,
+            fused=fused,
+            radial_table=radial_table,
+            radial_knots=radial_knots,
+            radial_r_min=radial_r_min,
+            cuda_graph=cuda_graph,
+        )
+        if not (
+            options.enable_cueq or options.enable_flash
+            or options.enable_oeq or options.enable_lunatp
+        ):
             util.warn_no_tp_accelerator('SevenNetCalculator')
+        if file_type == 'model_instance':
+            for name in ('cueq', 'oeq', 'lunatp'):
+                if getattr(options, f'enable_{name}'):
+                    warnings.warn(
+                        f'file_type should be checkpoint to enable {name}. '
+                        f'{name} set to False'
+                    )
+                    setattr(options, f'enable_{name}', False)
 
-        if enable_cueq and file_type == 'model_instance':
-            warnings.warn(
-                'file_type should be checkpoint to enable cueq. cueq set to False'
-            )
-            enable_cueq = False
-
-        if enable_oeq and file_type == 'model_instance':
-            warnings.warn(
-                'file_type should be checkpoint to enable oeq. oeq set to False'
-            )
-            enable_oeq = False
-
-        if enable_lunatp and file_type == 'model_instance':
-            warnings.warn(
-                'file_type should be checkpoint to enable lunatp. '
-                'lunatp set to False'
-            )
-            enable_lunatp = False
-
-        if isinstance(device, str):  # TODO: do we really need this?
-            if device == 'auto':
-                self.device = torch.device(
-                    'cuda' if torch.cuda.is_available() else 'cpu'
-                )
-            else:
-                self.device = torch.device(device)
-        else:
-            self.device = device
-
-        if file_type == 'checkpoint' and isinstance(model, str):
-            cp = util.load_checkpoint(model).compact_for_inference()
-
-            model_loaded = cp.build_model(
-                enable_cueq=enable_cueq,
-                enable_flash=enable_flash,
-                enable_oeq=enable_oeq,
-                enable_lunatp=enable_lunatp,
-            )
-            model_loaded.set_is_batch_data(False)
-            # inference only: forces and stress are gradients w.r.t. edge vectors,
-            # which stay differentiable; freezing the weights skips dE/dW in the
-            # force backward (same results, faster on every backend). A
-            # 'model_instance' given by the caller is left as it is.
-            model_loaded.requires_grad_(False)
-
-            self.type_map = cp.config[KEY.TYPE_MAP]
-            self.cutoff = cp.config[KEY.CUTOFF]
-            self.sevennet_config = cp.config
-
-        elif isinstance(model, AtomGraphSequential):
-            if model.type_map is None:
-                raise ValueError(
-                    'Model must have the type_map to be used with calculator'
-                )
-            if model.cutoff == 0.0:
-                raise ValueError('Model cutoff seems not initialized')
-            model.eval_type_map = torch.tensor(True)  # ?
-            model.set_is_batch_data(False)
-            model_loaded = model
-            self.type_map = model.type_map
-            self.cutoff = model.cutoff
-        else:
+        if not (
+            isinstance(model, AtomGraphSequential)
+            or (file_type == 'checkpoint' and isinstance(model, str))
+        ):
             raise ValueError('Unexpected input combinations')
 
+        self.prepared = prepare_inference(model, options, device)
+        self.model = self.prepared.model
+        self.device = self.prepared.device
+        self.type_map = self.prepared.type_map
+        self.cutoff = self.prepared.cutoff
+        self.modal = self.prepared.modal
+        self.sevennet_config = self.prepared.config
         if self.sevennet_config is None and sevennet_config is not None:
             self.sevennet_config = sevennet_config
 
-        self.model = model_loaded
         if self.compute_atomic_virial:
             force_output = self.model._modules.get('force_output')
             if force_output is None or not hasattr(
@@ -335,75 +302,9 @@ class SevenNetCalculator(Calculator):
                 )
             force_output.use_atomic_virial = True
 
-        self.modal = None
-        if isinstance(self.model, AtomGraphSequential):
-            modal_map = self.model.modal_map
-            if modal_map:
-                modal_ava = list(modal_map.keys())
-                if not modal:
-                    raise ValueError(f'modal argument missing (avail: {modal_ava})')
-                elif modal not in modal_ava:
-                    raise ValueError(f'unknown modal {modal} (not in {modal_ava})')
-                self.modal = modal
-            elif not self.model.modal_map and modal:
-                warnings.warn(f'modal={modal} is ignored as model has no modal_map')
-
-        self.model.to(self.device)
-        self.model.eval()
-
-        from sevenn.nn.radial_table import (
-            supports_radial_table,
-            tabulate_radial,
-        )
-
-        self.fused = []
-        self._fused_species = set()
-        supports_fused = (
-            enable_lunatp and file_type == 'checkpoint'
-            and isinstance(model, str) and self.device.type == 'cuda'
-        )
-        if fused is None:
-            fused = os.getenv(
-                'SEVENNET_ENABLE_FUSED', '1' if supports_fused else '0'
-            ) == '1'
-        use_radial_table = radial_table
-        if use_radial_table is None:
-            use_radial_table = (
-                file_type == 'checkpoint' and isinstance(model, str)
-                and supports_radial_table(self.model)
-            )
-        if use_radial_table and radial_knots is not None and radial_knots < 2:
-            raise ValueError('radial_knots must be at least 2')
-        if fused:
-            if not supports_fused:
-                warnings.warn(
-                    'fused needs enable_lunatp, a checkpoint and CUDA: ignored'
-                )
-            else:
-                from sevenn.nn.lunatp_fused import prepare_fused_inference
-
-                self.fused = prepare_fused_inference(
-                    self.model, cp.build_model, self.modal,
-                    radial_knots if use_radial_table else 0, radial_r_min,
-                    config=cp.config,
-                )
-                if not self.fused and os.getenv('SEVENNET_ENABLE_FUSED') == '1':
-                    warnings.warn('fused: no convolution of this model is covered')
-
-        if use_radial_table:
-            tabulate_radial(
-                self.model, radial_knots, radial_r_min, exclude=self.fused,
-            )
-
-        self._fused_exact = bool(self.fused) and not use_radial_table
-        flash = any(
-            type(module).__module__.startswith('flashTP_e3nn.')
-            for module in self.model.modules()
-        )
-        self._cuda_graph_supported = self.device.type == 'cuda' and not flash
-        self.cuda_graph = cuda_graph is not False and self._cuda_graph_supported
-        if flash and cuda_graph is True:
-            warnings.warn('FlashTP runs eagerly because CUDA Graph replay is unsafe')
+        self._cuda_graph_supported = self.prepared.cuda_graph_supported
+        self.cuda_graph = self.prepared.cuda_graph
+        self.prepared.add_invalidation_listener(self._clear_graphs)
         self._graphs: OrderedDict = OrderedDict()  # topology -> entry or None
         self._graphs_seen: OrderedDict = OrderedDict()  # topologies seen once
         self._capture_stream = None  # one stream: cuBLAS keeps a workspace each
@@ -443,19 +344,16 @@ class SevenNetCalculator(Calculator):
             output[KEY.EDGE_IDX].shape[1],
         )
 
-    def _fused_for(self, atoms: Atoms) -> None:
-        """Extend the species tables when the structure includes new species."""
-        numbers = set(atoms.get_atomic_numbers().tolist())
-        if numbers <= self._fused_species:
-            return
-        from sevenn.nn.lunatp_fused import specialize_fused_species
+    @property
+    def fused(self):
+        """Names of the modules that run fused kernels."""
+        return self.prepared.fused
 
-        species = self._fused_species | numbers
-        specialize_fused_species(
-            self.model, [self.type_map[z] for z in sorted(species)]
-        )
-        self._fused_species = species
-        # Specializing new species replaces weights held by earlier captures.
+    @property
+    def _fused_exact(self) -> bool:
+        return self.prepared.fused_exact
+
+    def _clear_graphs(self) -> None:
         self._graphs.clear()
         self._graphs_seen.clear()
 
@@ -727,8 +625,8 @@ class SevenNetCalculator(Calculator):
         Calculator.calculate(self, atoms, properties, system_changes)
         if atoms is None:
             raise ValueError('No atoms to evaluate')
-        if self.fused:
-            self._fused_for(atoms)
+        if self.prepared.on_species(atoms.get_atomic_numbers()):
+            self._clear_graphs()  # a copied calculator has no listener
         data = AtomGraphData.from_numpy_dict(
             unlabeled_atoms_to_graph(atoms, self.cutoff, with_shift=False)
         )

@@ -129,7 +129,7 @@ def test_default_fused_calculator(tmp_path):
         np.testing.assert_allclose(
             fused.results['stresses'], plain.results['stresses'], atol=1e-5
         )
-    assert len(fused._fused_species) == 4
+    assert fused.prepared.species == {1, 8, 11, 17}
     first = next(m for m in fused.model.modules() if isinstance(m, FusedFirstLayer))
     assert first.table.numel() and torch.isfinite(first.table).all()
 

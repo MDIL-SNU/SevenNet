@@ -157,8 +157,18 @@ Hermite interpolation. Interpolation also works as a separate radial operation.
 The default grid starts at 0 Å and uses 0.002 Å spacing.
 With a positive first knot, shorter distances use cubic extrapolation.
 
+On CUDA, a radial table outside the fused kernels uses a CuPy kernel when
+CuPy is installed.
+
 See the [ASE](./ase_calculator.md#accelerating-inference) and
 [ML-IAP](./lammps_mliap.md) options for disabling or configuring these paths.
+
+:::{note}
+For developers: a new radial model subclasses `RadialStrategy` of
+`sevenn.nn.inference_prepare` and registers it with
+`register_radial_strategy`. Its `on_species` hook must call `before_change`
+before it changes weights, and replace modules with `set_module`.
+:::
 
 For more information, see [LunaEquivariance](https://github.com/HPC-AI-Team/LunaEquivariance).
 
