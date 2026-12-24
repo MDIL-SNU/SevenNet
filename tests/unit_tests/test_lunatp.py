@@ -1,11 +1,9 @@
 # TODO: add gradient test from total loss after double precision.
 #       so far, it is empirically checked by seeing learning curves
 import copy
-import json
 import os
 import subprocess
 import sys
-import threading
 from unittest.mock import Mock
 
 import numpy as np
@@ -275,7 +273,9 @@ def test_fused_wide_offsets(knots, monkeypatch):
 
     model = get_model({'channel': 8, 'lmax': 1}, use_lunatp=True).eval()
     model.set_is_batch_data(False)
-    names = lunatp_fused.fuse_radial_conv(model, knots=knots)
+    names = lunatp_fused.prepare_fused_inference(
+        model, None, None, knots, 0.0, first=False
+    )
     layers = [model._modules[n] for n in names if n.endswith('_convolution')]
     assert layers
 
@@ -348,40 +348,6 @@ def test_precompile_covers_calculator(tmp_path, monkeypatch):
     )
     added = set(tmp_path.rglob('*.so')) - built
     assert not added, f'kernels built after precompile: {sorted(added)}'
-
-
-_RECORDED_CALLS = """
-import json
-import sys
-from ase import Atoms
-from ase.build import bulk
-from sevenn.calculator import SevenNetCalculator
-from sevenn.nn import kernels
-
-dimer = Atoms('Na2', positions=[[0, 0, 0], [0, 0, 2.4]])
-crystal = bulk('NaCl', 'rocksalt', a=4.0, cubic=True)
-with kernels.collect(defer=False) as requests:
-    for fused, radial in ((True, True), (True, False), (False, False)):
-        calc = SevenNetCalculator(
-            sys.argv[1], enable_lunatp=True, fused=fused, radial_table=radial,
-        )
-        assert bool(calc.fused) == fused
-        for atoms in (dimer, crystal):
-            calc.calculate(atoms)
-print(json.dumps({plan.digest: plan.spec.name for plan in requests}))
-"""
-
-_RECORDED_PRECOMPILE = """
-import json
-import sys
-from sevenn.nn import kernels
-from sevenn.nn.lunatp_helper import precompile
-
-with kernels.collect(defer=False) as requests:
-    assert precompile(sys.argv[1], skip_done=False, species_widths=(1,))
-assert not requests.missing()
-print(json.dumps({plan.digest: plan.spec.name for plan in requests}))
-"""
 
 
 _LOAD_EQU_NORM = """

@@ -536,7 +536,7 @@ def file_to_dataset(
     label: Optional[str] = None,
     transfer_info: bool = True,
     use_weight: bool = False,
-    use_modality: bool = False,
+    use_task: bool = False,
 ):
     """
     Deprecated
@@ -600,15 +600,15 @@ def file_to_dataset(
                     for loss_type in LossType:
                         weight_dict[loss_type.value] = 1
                     graph[KEY.DATA_WEIGHT] = weight_dict
-            if use_modality:
-                find_modality = False
+            if use_task:
+                find_task = False
                 for info in label_info[1:]:
                     if 'm=' in info.lower():
-                        graph[KEY.DATA_MODALITY] = (info.split('=')[1]).strip()
-                        find_modality = True
+                        graph[KEY.DATA_TASK] = (info.split('=')[1]).strip()
+                        find_task = True
                         break
-                if not find_modality:
-                    raise ValueError(f'Modality not given for {label}')
+                if not find_task:
+                    raise ValueError(f'Task not given for {label}')
 
         graph_dct[label_info[0].strip()] = graph_list
     db = AtomGraphDataset(graph_dct, cutoff)

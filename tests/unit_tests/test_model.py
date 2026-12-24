@@ -8,7 +8,7 @@ import sevenn.train.dataload as dl
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.model_build import build_E3_equivariant_model
 from sevenn.nn.sequential import AtomGraphSequential
-from sevenn.scripts.convert_model_modality import get_single_modal_model_dct
+from sevenn.scripts.convert_model_task import get_single_task_model_dct
 from sevenn.util import chemical_species_preprocess
 
 cutoff = 4.0
@@ -183,30 +183,30 @@ def test_num_params(cf, ref):
     assert param == ref, f'ref: {ref} != given: {param}'
 
 
-_n_modal_param_tests = [
+_n_task_param_tests = [
     ({}, 20642),
-    ({'use_modal_node_embedding': True}, 20642 + 8),
-    ({'use_modal_self_inter_intro': True}, 20642 + 2 * 4 * 3),
-    ({'use_modal_self_inter_outro': True}, 20642 + 2 * (12 + 20 + 4)),
-    ({'use_modal_output_block': True}, 20642 + 2 * 4 / 2),
+    ({'use_task_node_embedding': True}, 20642 + 8),
+    ({'use_task_self_inter_intro': True}, 20642 + 2 * 4 * 3),
+    ({'use_task_self_inter_outro': True}, 20642 + 2 * (12 + 20 + 4)),
+    ({'use_task_output_block': True}, 20642 + 2 * 4 / 2),
 ]
 
 
-@pytest.mark.parametrize('cf,ref', _n_modal_param_tests)
-def test_modal_num_params(cf, ref):
-    modal_cfg = {
-        'use_modality': True,
-        '_number_of_modalities': 2,
-        '_modal_map': {'x1': 0, 'x2': 1},
-        'use_modal_node_embedding': False,
-        'use_modal_self_inter_intro': False,
-        'use_modal_self_inter_outro': False,
-        'use_modal_output_block': False,
-        'use_modal_wise_shift': False,
-        'use_modal_wise_scale': False,
+@pytest.mark.parametrize('cf,ref', _n_task_param_tests)
+def test_task_num_params(cf, ref):
+    task_cfg = {
+        'use_task': True,
+        '_number_of_tasks': 2,
+        '_task_map': {'x1': 0, 'x2': 1},
+        'use_task_node_embedding': False,
+        'use_task_self_inter_intro': False,
+        'use_task_self_inter_outro': False,
+        'use_task_output_block': False,
+        'use_task_wise_shift': False,
+        'use_task_wise_scale': False,
     }
-    modal_cfg.update(cf)
-    model = get_model(modal_cfg)
+    task_cfg.update(cf)
+    model = get_model(task_cfg)
     param = sum([p.numel() for p in model.parameters() if p.requires_grad])
     assert param == ref, f'ref: {ref} != given: {param}'
 
@@ -215,14 +215,14 @@ def test_modal_num_params(cf, ref):
 
 
 @pytest.mark.parametrize(
-    'modal,use_bias,scale_only',
+    'task,use_bias,scale_only',
     [
         pytest.param('scan', True, False, id='learned-bias'),
         pytest.param('scan', False, True, id='scale-only'),
         pytest.param('common', True, False, id='common'),
     ],
 )
-def test_single_modal_conversion_predictions(modal, use_bias, scale_only):
+def test_single_task_conversion_predictions(task, use_bias, scale_only):
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(2026)
         config = get_model_config()
@@ -232,15 +232,15 @@ def test_single_modal_conversion_predictions(modal, use_bias, scale_only):
                 '4x0e+4x1e', '4x0e+4x1o+4x1e', '4x0e+4x1o', '4x0e',
             ],
             'use_bias_in_linear': use_bias,
-            'use_modality': True,
-            '_modal_map': {'pbe': 0, 'scan': 1},
-            '_number_of_modalities': 2,
-            'use_modal_node_embedding': False,
-            'use_modal_self_inter_intro': True,
-            'use_modal_self_inter_outro': True,
-            'use_modal_output_block': True,
-            'use_modal_wise_shift': False,
-            'use_modal_wise_scale': scale_only,
+            'use_task': True,
+            '_task_map': {'pbe': 0, 'scan': 1},
+            '_number_of_tasks': 2,
+            'use_task_node_embedding': False,
+            'use_task_self_inter_intro': True,
+            'use_task_self_inter_outro': True,
+            'use_task_output_block': True,
+            'use_task_wise_shift': False,
+            'use_task_wise_scale': scale_only,
         })
         n_species = config['_number_of_species']
         config['shift'] = [-10.0] * n_species
@@ -260,16 +260,16 @@ def test_single_modal_conversion_predictions(modal, use_bias, scale_only):
             dl.unlabeled_atoms_to_graph(atoms, cutoff)
         )
         reference_graph = graph.clone()
-        if modal == 'common':
-            model.eval_modal_map = False
-            model.delete_module_by_key('one_hot_modality')
-            reference_graph['modal_attr'] = torch.zeros(2)
-            reference_graph['modal_type'] = torch.zeros((), dtype=torch.long)
+        if task == 'common':
+            model.eval_task_map = False
+            model.delete_module_by_key('one_hot_task')
+            reference_graph['task_attr'] = torch.zeros(2)
+            reference_graph['task_type'] = torch.zeros((), dtype=torch.long)
         else:
-            reference_graph['data_modality'] = modal
+            reference_graph['data_task'] = task
         expected = model(reference_graph)
-        state = get_single_modal_model_dct(model.state_dict(), config, modal)
-        assert not config.get('_modal_map')
+        state = get_single_task_model_dct(model.state_dict(), config, task)
+        assert not config.get('_task_map')
         single = build_E3_equivariant_model(config).eval()
         single.load_state_dict(state, strict=True)
         single.set_is_batch_data(False)

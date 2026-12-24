@@ -1,4 +1,4 @@
-"""Specialize a model for the species and modality used during inference."""
+"""Specialize a model for the species and task used during inference."""
 
 from __future__ import annotations
 
@@ -81,33 +81,33 @@ def prune_self_connection(model: nn.Module, columns: Sequence[int]) -> list[str]
     return changed
 
 
-class ModalFoldedLinear(IrrepsLinear):
+class TaskFoldedLinear(IrrepsLinear):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
-        data[self.key_output] = self.linear(data[self.key_input]) + self.modal_bias
+        data[self.key_output] = self.linear(data[self.key_input]) + self.task_bias
         return data
 
 
-def _folded_modal_linear(lin):
+def _folded_task_linear(lin):
     return lin.linear_cls(
-        lin._irreps_in_wo_modal, lin.irreps_out,
+        lin._irreps_in_wo_task, lin.irreps_out,
         **{**lin.linear_kwargs, 'biases': False},
     )
 
 
 @torch.no_grad()
-def fold_modal(model: nn.Module, modal: str) -> list[str]:
-    """Fold e3nn-compatible modal linear layers for inference at a fixed modality."""
-    index = model.modal_map[modal]
+def fold_task(model: nn.Module, task: str) -> list[str]:
+    """Fold e3nn-compatible task linear layers for inference at a fixed task."""
+    index = model.task_map[task]
     changed = []
     for name, lin in model._modules.items():
-        if type(lin) is not IrrepsLinear or lin.num_modalities <= 1:
+        if type(lin) is not IrrepsLinear or lin.num_tasks <= 1:
             continue
         if not lin.layer_instantiated:
             continue
         old = lin.linear
         ref = old.weight
-        irreps_in = lin._irreps_in_wo_modal
-        new = _folded_modal_linear(lin).to(ref.device, ref.dtype)
+        irreps_in = lin._irreps_in_wo_task
+        new = _folded_task_linear(lin).to(ref.device, ref.dtype)
 
         paths, offset = {}, 0
         for ins in old.instructions:
@@ -124,7 +124,7 @@ def fold_modal(model: nn.Module, modal: str) -> list[str]:
             weights.copy_(values.view_as(weights) * (scale / ins.path_weight))
 
         zero = ref.new_zeros(
-            (1, irreps_in.dim + lin.num_modalities), device='cpu'
+            (1, irreps_in.dim + lin.num_tasks), device='cpu'
         )
         zero[0, irreps_in.dim + index] = 1
         # e3nn on the CPU: a model is prepared before its kernels are built
@@ -135,8 +135,8 @@ def fold_modal(model: nn.Module, modal: str) -> list[str]:
             exact.bias.copy_(old.bias)
         bias = exact(zero).squeeze(0).to(ref.device)
         new.requires_grad_(False)
-        lin.__class__ = ModalFoldedLinear
+        lin.__class__ = TaskFoldedLinear
         lin.linear = new
-        lin.register_buffer('modal_bias', bias)
+        lin.register_buffer('task_bias', bias)
         changed.append(name)
     return changed

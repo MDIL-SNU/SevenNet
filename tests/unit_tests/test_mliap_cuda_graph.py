@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 from _mliap_fixture import (
-    MODAL,
+    TASK,
     FakeLmpData,
     assert_efs,
     atoms_with_ghosts,
@@ -22,19 +22,19 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _graph(cp, backend, modal=None):
+def _graph(cp, backend, task=None):
     if backend == 'lunatp' and not is_lunatp_available():
         pytest.skip('LunaTP not available')
     return replay_graph(
-        prepared_model(cp, modal, enable_lunatp=backend == 'lunatp')
+        prepared_model(cp, task, enable_lunatp=backend == 'lunatp')
     )
 
 
-@pytest.mark.parametrize('backend, modal', [('e3nn', None), ('lunatp', MODAL)])
-def test_mliap_cuda_graph(tmp_path, backend, modal):
-    cp = save_checkpoint(tmp_path / 'cp.pth', modal=bool(modal))
-    graph = _graph(cp, backend, modal)
-    ref = reference(cp, modal)
+@pytest.mark.parametrize('backend, task', [('e3nn', None), ('lunatp', TASK)])
+def test_mliap_cuda_graph(tmp_path, backend, task):
+    cp = save_checkpoint(tmp_path / 'cp.pth', task=bool(task))
+    graph = _graph(cp, backend, task)
+    ref = reference(cp, task)
     atoms = atoms_with_ghosts()
     n_pairs = []
     for step in range(5):

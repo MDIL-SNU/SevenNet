@@ -6,8 +6,8 @@
 SevenNet provides an ASE interface via the ASE calculator. Models can be loaded using the following Python code:
 ```python
 from sevenn.calculator import SevenNetCalculator
-# The 'modal' argument is required if the model is trained with multi-fidelity learning enabled.
-calc_omni = SevenNetCalculator(model='7net-omni', modal='mpa')
+# The 'task' argument is required if the model is trained with multi-fidelity learning enabled.
+calc_omni = SevenNetCalculator(model='7net-omni', task='mpa')
 ```
 
 ## D3 dispersion correction
@@ -30,7 +30,7 @@ calc = SevenNetD3Calculator(
        )
 ```
 
-It accepts every `SevenNetCalculator` argument (`model`, `modal`, `enable_cueq`/`enable_flash`/`enable_oeq`, ...) plus the D3 parameters listed below.
+It accepts every `SevenNetCalculator` argument (`model`, `task`, `enable_cueq`/`enable_flash`/`enable_oeq`, ...) plus the D3 parameters listed below.
 
 ### `D3Calculator` (D3 only)
 

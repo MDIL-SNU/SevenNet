@@ -1,13 +1,13 @@
 # # deploy is test on lammps
-# test append modality
-#    from no modality model to modality yes model
-#    from modality model to more modality model
+# test append task
+#    from no task model to task yes model
+#    from task model to more task model
 #    different shift scale settings
-# test modality options (check num param)
-# calculators with modality
+# test task options (check num param)
+# calculators with task
 
 import copy
-# + modal checkpoint continue and test_train
+# + task checkpoint continue and test_train
 # + sevenn_cp test things in test_cli
 import pathlib
 
@@ -34,17 +34,17 @@ def graph_dataset_path(tmp_path_factory):
     return ds.processed_paths[0]
 
 
-_modal_cfg = {
-    'use_modal_node_embedding': False,
-    'use_modal_self_inter_intro': True,
-    'use_modal_self_inter_outro': True,
-    'use_modal_output_block': True,
-    'use_modality': True,
-    'use_modal_wise_shift': True,  # T/F should be tested
-    'use_modal_wise_scale': False,  # T/F should be tested
+_task_cfg = {
+    'use_task_node_embedding': False,
+    'use_task_self_inter_intro': True,
+    'use_task_self_inter_outro': True,
+    'use_task_output_block': True,
+    'use_task': True,
+    'use_task_wise_shift': True,  # T/F should be tested
+    'use_task_wise_scale': False,  # T/F should be tested
     'load_trainset_path': [
         {
-            'data_modality': 'modal_new',
+            'data_task': 'task_new',
             'file_list': [{'file': hfo2_path}],
         }
     ],
@@ -87,23 +87,23 @@ def assert_atoms(atoms1, atoms2, rtol=1e-5, atol=1e-6):
     # assert acl(atoms1.get_potential_energies(), atoms2.get_potential_energies())
 
 
-def get_modal_cfg(overwrite=None):
-    modal_cfg = copy.deepcopy(_modal_cfg).copy()
+def get_task_cfg(overwrite=None):
+    task_cfg = copy.deepcopy(_task_cfg).copy()
     if overwrite:
-        modal_cfg.update(overwrite)
-    return modal_cfg
+        task_cfg.update(overwrite)
+    return task_cfg
 
 
 @pytest.mark.parametrize(
     'cfg_overwrite',
     [
         ({}),
-        ({'use_modal_wise_scale': True}),
-        ({'use_modal_wise_shift': False}),
-        ({'use_modal_self_inter_intro': False}),
+        ({'use_task_wise_scale': True}),
+        ({'use_task_wise_shift': False}),
+        ({'use_task_self_inter_intro': False}),
     ],
 )
-def test_append_modal_sevennet_0(
+def test_append_task_sevennet_0(
     cfg_overwrite,
     snet_0_cp,
     snet_0_calc,
@@ -111,26 +111,26 @@ def test_append_modal_sevennet_0(
     graph_dataset_path,
     tmp_path,
 ):
-    modal_cfg = snet_0_cp.config
-    modal_cfg.pop('load_dataset_path')
-    modal_cfg.pop('load_validset_path')
-    modal_cfg.update(get_modal_cfg(cfg_overwrite))
-    modal_cfg['shift'] = 'elemwise_reference_energies'
-    modal_cfg['scale'] = 'per_atom_energy_std'
-    modal_cfg['load_trainset_path'][0]['file_list'] = [{'file': graph_dataset_path}]
+    task_cfg = snet_0_cp.config
+    task_cfg.pop('load_dataset_path')
+    task_cfg.pop('load_validset_path')
+    task_cfg.update(get_task_cfg(cfg_overwrite))
+    task_cfg['shift'] = 'elemwise_reference_energies'
+    task_cfg['scale'] = 'per_atom_energy_std'
+    task_cfg['load_trainset_path'][0]['file_list'] = [{'file': graph_dataset_path}]
 
-    new_state_dict = snet_0_cp.append_modal(
-        modal_cfg, original_modal_name='pbe', working_dir=tmp_path
+    new_state_dict = snet_0_cp.append_task(
+        task_cfg, original_task_name='pbe', working_dir=tmp_path
     )
-    sevennet_0_w_modal = build_E3_equivariant_model(modal_cfg)
-    sevennet_0_w_modal.load_state_dict(new_state_dict, strict=True)
+    sevennet_0_w_task = build_E3_equivariant_model(task_cfg)
+    sevennet_0_w_task.load_state_dict(new_state_dict, strict=True)
 
     atoms1 = bulk_atoms
     atoms2 = copy.deepcopy(atoms1)
 
     atoms1.calc = snet_0_calc
     atoms2.calc = SevenNetCalculator(
-        model=sevennet_0_w_modal, file_type='model_instance', modal='pbe'
+        model=sevennet_0_w_task, file_type='model_instance', task='pbe'
     )
 
     assert_atoms(atoms1, atoms2)

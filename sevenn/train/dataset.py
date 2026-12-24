@@ -72,6 +72,13 @@ class AtomGraphDataset:
         self.user_labels = list(self.dataset.keys())
         # group_by_key here? or not?
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        for data in self.to_list():  # old name in .sevenn_data files
+            if 'data_modality' in data:
+                data[KEY.DATA_TASK] = data['data_modality']
+                del data['data_modality']
+
     def rewrite_labels_to_data(self):
         """
         Based on self.dataset dict's keys
@@ -136,43 +143,43 @@ class AtomGraphDataset:
         species = sorted(list(species))
         return species
 
-    def get_modalities(self):
-        modalities = set()
+    def get_tasks(self):
+        tasks = set()
         for data_list in self.dataset.values():
             datum = data_list[0].to_dict()
-            if KEY.DATA_MODALITY in datum.keys():
-                modalities.add(datum[KEY.DATA_MODALITY])
+            if KEY.DATA_TASK in datum.keys():
+                tasks.add(datum[KEY.DATA_TASK])
             else:
                 return []
-        return list(modalities)
+        return list(tasks)
 
-    def write_modal_attr(
-        self, modal_type_mapper: dict, write_modal_type: bool = False
+    def write_task_attr(
+        self, task_type_mapper: dict, write_task_type: bool = False
     ):
-        num_modalities = len(modal_type_mapper)
+        num_tasks = len(task_type_mapper)
         for data_list in self.dataset.values():
             for data in data_list:
-                tmp_tensor = torch.zeros(num_modalities)
-                if data[KEY.DATA_MODALITY] != 'common':
-                    modal_idx = modal_type_mapper[data[KEY.DATA_MODALITY]]
-                    tmp_tensor[modal_idx] = 1.0
-                    if write_modal_type:
-                        data[KEY.MODAL_TYPE] = modal_idx
-                data[KEY.MODAL_ATTR] = tmp_tensor
+                tmp_tensor = torch.zeros(num_tasks)
+                if data[KEY.DATA_TASK] != 'common':
+                    task_idx = task_type_mapper[data[KEY.DATA_TASK]]
+                    tmp_tensor[task_idx] = 1.0
+                    if write_task_type:
+                        data[KEY.TASK_TYPE] = task_idx
+                data[KEY.TASK_ATTR] = tmp_tensor
 
-    def get_dict_sort_by_modality(self):
-        dict_sort_by_modality = {}
+    def get_dict_sort_by_task(self):
+        dict_sort_by_task = {}
         for data_list in self.dataset.values():
             try:
-                modal_key = data_list[0].to_dict()[KEY.DATA_MODALITY]
-            except:  # Dataset is not modal
-                raise ValueError('This dataset has no modality.')
+                task_key = data_list[0].to_dict()[KEY.DATA_TASK]
+            except:  # Dataset has no task
+                raise ValueError('This dataset has no task.')
 
-            if modal_key not in dict_sort_by_modality.keys():
-                dict_sort_by_modality[modal_key] = []
-            dict_sort_by_modality[modal_key].extend(data_list)
+            if task_key not in dict_sort_by_task.keys():
+                dict_sort_by_task[task_key] = []
+            dict_sort_by_task[task_key].extend(data_list)
 
-        return dict_sort_by_modality
+        return dict_sort_by_task
 
     def len(self):
         if (

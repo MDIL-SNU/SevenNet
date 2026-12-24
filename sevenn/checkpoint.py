@@ -116,7 +116,7 @@ def _config_cp_routine(config):
 
     scaler = model_build.init_shift_scale(config)
     shift, scale = get_resolved_shift_scale(
-        scaler, config.get(KEY.TYPE_MAP), config.get(KEY.MODAL_MAP, None)
+        scaler, config.get(KEY.TYPE_MAP), config.get(KEY.TASK_MAP, None)
     )
     config['shift'] = shift
     config['scale'] = scale
@@ -252,6 +252,12 @@ class SevenNetCheckpoint:
 
         self._loaded = False
 
+    def __setstate__(self, state: Dict[str, Any]) -> None:
+        # ML-IAP potentials pickle a loaded checkpoint with its config
+        self.__dict__.update(state)
+        if self._config:
+            compat.rename_modal_config(self._config)
+
     def __repr__(self) -> str:
         cfg = self.config  # just alias
         if len(cfg) == 0:
@@ -277,8 +283,8 @@ class SevenNetCheckpoint:
             'cuEquivariance used': cp_using_cueq,
             'FlashTP used': self.config.get('use_flash_tp', False),
         }
-        if cfg.get('use_modality', False):
-            dct['Modality'] = ', '.join(list(cfg.get('_modal_map', {}).keys()))
+        if cfg.get('use_task', False):
+            dct['Tasks'] = ', '.join(list(cfg.get('_task_map', {}).keys()))
 
         df = pd.DataFrame.from_dict([dct]).T  # type: ignore
         df.columns = ['']
@@ -351,7 +357,9 @@ class SevenNetCheckpoint:
         cp_path = self.checkpoint_path
         self._config_original = cp.get('config', {})
         self._model_state_dict = cp.get('model_state_dict', {})
-        self._optimizer_state_dict = cp.get('optimizer_state_dict', {})
+        self._optimizer_state_dict = compat.rename_modal_optimizer_state(
+            cp.get('optimizer_state_dict', {})
+        )
         self._scheduler_state_dict = cp.get('scheduler_state_dict', {})
         self._epoch = cp.get('epoch', None)
         self._data_progress = cp.get('data_progress', None)
@@ -491,7 +499,7 @@ class SevenNetCheckpoint:
         Return dict for input.yaml from checkpoint config
         Dataset paths and statistic values are removed intentionally
         """
-        if mode not in ['reproduce', 'continue', 'continue_modal']:
+        if mode not in ['reproduce', 'continue', 'continue_task']:
             raise ValueError(f'Unknown mode: {mode}')
 
         ignore = [
@@ -547,44 +555,44 @@ class SevenNetCheckpoint:
             ret['train'].update(
                 {KEY.CONTINUE: {KEY.CHECKPOINT: self.checkpoint_path}}
             )
-        modal_names = None
-        if mode == 'continue_modal' and not cfg.get(KEY.USE_MODALITY, False):
-            ret['train'][KEY.USE_MODALITY] = True
+        task_names = None
+        if mode == 'continue_task' and not cfg.get(KEY.USE_TASK, False):
+            ret['train'][KEY.USE_TASK] = True
 
             # suggest defaults
-            ret['model'][KEY.USE_MODAL_NODE_EMBEDDING] = False
-            ret['model'][KEY.USE_MODAL_SELF_INTER_INTRO] = True
-            ret['model'][KEY.USE_MODAL_SELF_INTER_OUTRO] = True
-            ret['model'][KEY.USE_MODAL_OUTPUT_BLOCK] = True
+            ret['model'][KEY.USE_TASK_NODE_EMBEDDING] = False
+            ret['model'][KEY.USE_TASK_SELF_INTER_INTRO] = True
+            ret['model'][KEY.USE_TASK_SELF_INTER_OUTRO] = True
+            ret['model'][KEY.USE_TASK_OUTPUT_BLOCK] = True
 
-            ret['data'][KEY.USE_MODAL_WISE_SHIFT] = True
-            ret['data'][KEY.USE_MODAL_WISE_SCALE] = False
+            ret['data'][KEY.USE_TASK_WISE_SHIFT] = True
+            ret['data'][KEY.USE_TASK_WISE_SCALE] = False
 
-            modal_names = ['my_modal1', 'my_modal2']
-        elif cfg.get(KEY.USE_MODALITY, False):
-            modal_names = list(cfg[KEY.MODAL_MAP].keys())
+            task_names = ['my_task1', 'my_task2']
+        elif cfg.get(KEY.USE_TASK, False):
+            task_names = list(cfg[KEY.TASK_MAP].keys())
 
-        if modal_names:
+        if task_names:
             ret['data'][KEY.LOAD_TRAINSET] = [
-                {'data_modality': mm, 'file_list': [{'file': f'**path_to_{mm}**'}]}
-                for mm in modal_names
+                {'data_task': mm, 'file_list': [{'file': f'**path_to_{mm}**'}]}
+                for mm in task_names
             ]
 
         return ret
 
-    def append_modal(
+    def append_task(
         self,
         dst_config: Dict[str, Any],
-        original_modal_name: str = 'origin',
+        original_task_name: str = 'origin',
         working_dir: str = os.getcwd(),
     ) -> Dict[str, Any]:
         """ """
-        import sevenn.train.modal_dataset as modal_dataset
+        import sevenn.train.task_dataset as task_dataset
         from sevenn.model_build import init_shift_scale
-        from sevenn.scripts.convert_model_modality import _append_modal_weight
+        from sevenn.scripts.convert_model_task import _append_task_weight
 
         src_config = self.config
-        src_has_no_modal = not src_config.get(KEY.USE_MODALITY, False)
+        src_has_no_task = not src_config.get(KEY.USE_TASK, False)
 
         # inherit element things first
         chem_keys = [
@@ -595,61 +603,61 @@ class SevenNetCheckpoint:
         ]
         dst_config.update({k: src_config[k] for k in chem_keys})
 
-        if dst_config[KEY.USE_MODAL_WISE_SHIFT] and (
+        if dst_config[KEY.USE_TASK_WISE_SHIFT] and (
             KEY.SHIFT not in dst_config or not isinstance(dst_config[KEY.SHIFT], str)
         ):
-            raise ValueError('To use modal wise shift, keyword shift is required')
-        if dst_config[KEY.USE_MODAL_WISE_SCALE] and (
+            raise ValueError('To use task wise shift, keyword shift is required')
+        if dst_config[KEY.USE_TASK_WISE_SCALE] and (
             KEY.SCALE not in dst_config or not isinstance(dst_config[KEY.SCALE], str)
         ):
-            raise ValueError('To use modal wise scale, keyword scale is required')
+            raise ValueError('To use task wise scale, keyword scale is required')
 
-        if src_has_no_modal and not dst_config[KEY.USE_MODAL_WISE_SHIFT]:
+        if src_has_no_task and not dst_config[KEY.USE_TASK_WISE_SHIFT]:
             dst_config[KEY.SHIFT] = src_config[KEY.SHIFT]
-        if src_has_no_modal and not dst_config[KEY.USE_MODAL_WISE_SCALE]:
+        if src_has_no_task and not dst_config[KEY.USE_TASK_WISE_SCALE]:
             dst_config[KEY.SCALE] = src_config[KEY.SCALE]
 
         # get statistics of given datasets of yaml
         # dst_config updated
-        _ = modal_dataset.from_config(dst_config, working_dir=working_dir)
-        dst_modal_map = dst_config[KEY.MODAL_MAP]
+        _ = task_dataset.from_config(dst_config, working_dir=working_dir)
+        dst_task_map = dst_config[KEY.TASK_MAP]
 
-        found_modal_names = list(dst_modal_map.keys())
-        if len(found_modal_names) == 0:
-            raise ValueError('No modality is found from config')
+        found_task_names = list(dst_task_map.keys())
+        if len(found_task_names) == 0:
+            raise ValueError('No task is found from config')
 
-        # Check difference btw given modals and new modal map
-        orig_modal_map = src_config.get(KEY.MODAL_MAP, {original_modal_name: 0})
-        assert isinstance(orig_modal_map, dict)
-        new_modal_map = orig_modal_map.copy()
-        for modal_name in found_modal_names:
-            if modal_name in orig_modal_map:  # duplicate, skipping
+        # Check difference btw given tasks and new task map
+        orig_task_map = src_config.get(KEY.TASK_MAP, {original_task_name: 0})
+        assert isinstance(orig_task_map, dict)
+        new_task_map = orig_task_map.copy()
+        for task_name in found_task_names:
+            if task_name in orig_task_map:  # duplicate, skipping
                 continue
-            new_modal_map[modal_name] = len(new_modal_map)  # assign new
-        print(f'New modals: {list(new_modal_map.keys())}')
+            new_task_map[task_name] = len(new_task_map)  # assign new
+        print(f'New tasks: {list(new_task_map.keys())}')
 
-        if src_has_no_modal:
-            append_num = len(new_modal_map)
+        if src_has_no_task:
+            append_num = len(new_task_map)
         else:
-            append_num = len(new_modal_map) - len(orig_modal_map)
+            append_num = len(new_task_map) - len(orig_task_map)
         if append_num == 0:
             raise ValueError('Nothing to append from checkpoint')
 
-        dst_config[KEY.NUM_MODALITIES] = len(new_modal_map)
-        dst_config[KEY.MODAL_MAP] = new_modal_map
+        dst_config[KEY.NUM_TASKS] = len(new_task_map)
+        dst_config[KEY.TASK_MAP] = new_task_map
 
         # update dst_config's shift scales based on src_config
         for ss_key, use_mw in (
-            (KEY.SHIFT, dst_config[KEY.USE_MODAL_WISE_SHIFT]),
-            (KEY.SCALE, dst_config[KEY.USE_MODAL_WISE_SCALE]),
+            (KEY.SHIFT, dst_config[KEY.USE_TASK_WISE_SHIFT]),
+            (KEY.SCALE, dst_config[KEY.USE_TASK_WISE_SCALE]),
         ):
             if not use_mw:  # not using mw ss, just assign
                 assert not isinstance(dst_config[ss_key], dict)
                 dst_config[ss_key] = src_config[ss_key]
-            elif src_has_no_modal:
+            elif src_has_no_task:
                 assert isinstance(dst_config[ss_key], dict)
-                # mw ss, update by dict but use original_modal_name
-                dst_config[ss_key].update({original_modal_name: src_config[ss_key]})
+                # mw ss, update by dict but use original_task_name
+                dst_config[ss_key].update({original_task_name: src_config[ss_key]})
             else:
                 assert isinstance(dst_config[ss_key], dict)
                 # mw ss, update by dict
@@ -670,25 +678,25 @@ class SevenNetCheckpoint:
                 new_state_dict[stct_key] = scaler.scale.clone()
             elif follower == 'linear.weight' and (  # append linear layer
                 (
-                    dst_config[KEY.USE_MODAL_NODE_EMBEDDING]
+                    dst_config[KEY.USE_TASK_NODE_EMBEDDING]
                     and k.endswith('onehot_to_feature_x')
                 )
                 or (
-                    dst_config[KEY.USE_MODAL_SELF_INTER_INTRO]
+                    dst_config[KEY.USE_TASK_SELF_INTER_INTRO]
                     and k.endswith('self_interaction_1')
                 )
                 or (
-                    dst_config[KEY.USE_MODAL_SELF_INTER_OUTRO]
+                    dst_config[KEY.USE_TASK_SELF_INTER_OUTRO]
                     and k.endswith('self_interaction_2')
                 )
                 or (
-                    dst_config[KEY.USE_MODAL_OUTPUT_BLOCK]
+                    dst_config[KEY.USE_TASK_OUTPUT_BLOCK]
                     and k == 'reduce_input_to_hidden'
                 )
             ):
                 orig_linear = getattr(orig_model._modules[k], 'linear')
                 # assert normalization element
-                new_state_dict[stct_key] = _append_modal_weight(
+                new_state_dict[stct_key] = _append_task_weight(
                     orig_state_dict,
                     k,
                     orig_linear.irreps_in,

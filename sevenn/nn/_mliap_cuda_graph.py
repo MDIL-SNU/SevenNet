@@ -183,7 +183,7 @@ class MLIAPCudaGraph:
         self.model = model = prepared.model
         self.device = device = prepared.device
         self.cutoff = prepared.cutoff
-        self.modal = prepared.modal
+        self.task = prepared.task
         self.dtype = dtype
         self.verbose = verbose or os.getenv('SEVENN_MLIAP_GRAPH_VERBOSE') == '1'
         self.enabled = device.type == 'cuda'
@@ -223,8 +223,7 @@ class MLIAPCudaGraph:
         for conv in fused:
             conv.zero_padding_grad = self._skip_padding
         self._unique_all = False
-        self._prune = prepared.prune_species
-        prepared.add_invalidation_listener(self.invalidate)
+        self._prune = bool(prepared.fused)
         # the step bookkeeping as one kernel (built by LunaEquivariance's JIT)
         self._prep = None
         self._use_prep = self._lunatp and device.type == 'cuda' and (
@@ -589,8 +588,8 @@ class MLIAPCudaGraph:
                 KEY.ATOMIC_NUMBERS: z,
                 KEY.NUM_ATOMS: num_atoms,
             }
-            if self.modal is not None:
-                data[KEY.DATA_MODALITY] = self.modal
+            if self.task is not None:
+                data[KEY.DATA_TASK] = self.task
             if topology is not None:
                 data[PREPARED_GRAPH_KEY] = topology
             output = self.model(data)

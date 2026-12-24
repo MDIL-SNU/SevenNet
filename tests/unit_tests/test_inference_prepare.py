@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 from _mliap_fixture import (
-    MODAL,
+    TASK,
     FakeLmpData,
     assert_efs,
     atoms_with_ghosts,
@@ -96,12 +96,12 @@ def test_options_from_mliap_attributes(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     saved = SimpleNamespace(
         use_cueq=False, use_flash=False, use_oeq=False, use_lunatp=True,
-        modal='mpa', use_cuda_graph=None, use_radial_table=None, use_fused=None,
+        task='mpa', use_cuda_graph=None, use_radial_table=None, use_fused=None,
         radial_knots=1024, radial_r_min=0.2, use_ghost_folding=False,
     )
     options = InferenceOptions.from_mliap(saved)
     assert options == InferenceOptions(
-        enable_lunatp=True, modal='mpa', radial_knots=1024, radial_r_min=0.2,
+        enable_lunatp=True, task='mpa', radial_knots=1024, radial_r_min=0.2,
     )
 
     monkeypatch.setenv('SEVENN_MLIAP_FUSED', '0')
@@ -118,7 +118,7 @@ def test_options_from_old_mliap_pickles(monkeypatch):
     for name in _MLIAP_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     plain = InferenceOptions.from_mliap(
-        SimpleNamespace(use_cueq=True, use_flash=False, modal=None)
+        SimpleNamespace(use_cueq=True, use_flash=False, task=None)
     )
     assert plain.enable_cueq and not plain.enable_lunatp
     assert plain.fused is False and plain.cuda_graph is False
@@ -152,7 +152,6 @@ def test_calculator_copies_and_pickles(tmp_path):
     for other in copies:
         assert other.prepared is not calc.prepared
         assert other.prepared.model is other.model
-        assert not other.prepared._listeners and calc.prepared._listeners
         assert_efs(evaluate(other, atoms), expected)
 
 
@@ -312,10 +311,10 @@ def test_prepare_calls_no_kernel(tmp_path, monkeypatch, fused):
     cache = tmp_path / 'cache'
     monkeypatch.setenv('LUNAEQ_CACHE_DIR', str(cache))
     monkeypatch.setenv('SEVENNET_LUNATP_PRECOMPILE_WORKERS', '0')
-    path = save_checkpoint(tmp_path / 'cp.pth', modal=True, use_bias_in_linear=True)
+    path = save_checkpoint(tmp_path / 'cp.pth', task=True, use_bias_in_linear=True)
     prepared = prepare_inference(
         str(path),
-        InferenceOptions(enable_lunatp=True, modal=MODAL, fused=fused),
+        InferenceOptions(enable_lunatp=True, task=TASK, fused=fused),
         'cuda',
     )
     assert bool(prepared.fused) == (fused is None)

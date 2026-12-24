@@ -92,7 +92,7 @@ It is currently our best pretrained model, achieving state-of-the-art accuracy a
 | ωB97M-V        | `omol25_low`    |
 ```
 
-**Use `modal='mpa'` as the default PBE-level task for most systems.** Also consider `omat24` or `matpes_pbe` tasks for more accurate PBE-level descriptions of high-force configurations. Note that `matpes_pbe` is trained on PBE level of theory, without incorporating the Hubbard U correction. All available tasks and corresponding fidelities are listed below. Tasks may differ even at the same fidelity level due to variations in computational protocols across datasets.
+**Use `task='mpa'` as the default PBE-level task for most systems.** Also consider `omat24` or `matpes_pbe` tasks for more accurate PBE-level descriptions of high-force configurations. Note that `matpes_pbe` is trained on PBE level of theory, without incorporating the Hubbard U correction. All available tasks and corresponding fidelities are listed below. Tasks may differ even at the same fidelity level due to variations in computational protocols across datasets.
 
 ```{table} List of available tasks and corresponding fidelities
 :widths: 30 70
@@ -118,12 +118,12 @@ It is currently our best pretrained model, achieving state-of-the-art accuracy a
 from sevenn.calculator import SevenNetCalculator
 calc = SevenNetCalculator(
     model="/path/to/7net-omni",
-    modal='mpa',
+    task='mpa',
     enable_cueq=False,
     enable_flash=False
 )
 ```
-When using the command-line interface of SevenNet, include the task as `--modal ${task}` option to select the desired task. Run `sevenn cp 7net-omni` to see an overview of this model.
+When using the command-line interface of SevenNet, include the task as `--task ${task}` option to select the desired task. Run `sevenn cp 7net-omni` to see an overview of this model.
 
 ### **Matbench Discovery**
 | CPS  | F1 | $\kappa_{\mathrm{SRME}}$ | RMSD |
@@ -184,10 +184,10 @@ This model leverages [multi-fidelity learning](https://pubs.acs.org/doi/10.1021/
 ```python
 from sevenn.calculator import SevenNetCalculator
 # "mpa" refers to the MPtrj + sAlex task, used for evaluating Matbench Discovery.
-calc = SevenNetCalculator('7net-mf-ompa', modal='mpa')  # Use modal='omat24' for OMat24-trained task weights.
+calc = SevenNetCalculator('7net-mf-ompa', task='mpa')  # Use task='omat24' for OMat24-trained task weights.
 ```
 
-When using the command-line interface of SevenNet, include the `--modal mpa` or `--modal omat24` option to select the desired task.
+When using the command-line interface of SevenNet, include the `--task mpa` or `--task omat24` option to select the desired task.
 
 ### **Matbench Discovery**
 | CPS  | F1 | $\kappa_{\mathrm{SRME}}$ | RMSD |

@@ -18,7 +18,7 @@ from torch_geometric.loader import DataLoader
 import sevenn._keys as KEY
 import sevenn.train.dataload as dl
 import sevenn.train.graph_dataset as ds
-import sevenn.train.modal_dataset as modal_dataset
+import sevenn.train.task_dataset as task_dataset
 from sevenn._const import NUM_UNIV_ELEMENT
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.util import model_from_checkpoint, pretrained_name_to_path
@@ -367,8 +367,8 @@ def test_sevenn_mm_dataset_statistics(tmp_path):
         processed_name='combined.pt',
     )
 
-    mm = modal_dataset.SevenNetMultiModalDataset(
-        {'modal1': gd1, 'modal2': gd2}
+    mm = task_dataset.SevenNetMultiTaskDataset(
+        {'task1': gd1, 'task2': gd2}
     )
 
     assert np.allclose(ref.per_atom_energy_mean, mm.per_atom_energy_mean['total'])

@@ -10,7 +10,7 @@ from sevenn.model_build import build_E3_equivariant_model
 from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.util import chemical_species_preprocess
 
-MODAL = 'mpa'
+TASK = 'mpa'
 
 
 def atoms_with_ghosts():
@@ -21,24 +21,24 @@ def atoms_with_ghosts():
     return atoms
 
 
-def save_checkpoint(path, self_connection='nequip', modal=False, **model_options):
+def save_checkpoint(path, self_connection='nequip', task=False, **model_options):
     config = get_model_config()
     config.update(
         chemical_species_preprocess(['H', 'O', 'Na', 'Cl']),
         version=sevenn.__version__,
         self_connection_type=self_connection,
     )
-    if modal:
+    if task:
         config.update(
-            use_modality=True,
-            _number_of_modalities=2,
-            _modal_map={'pbe': 0, MODAL: 1},
-            use_modal_node_embedding=False,
-            use_modal_self_inter_intro=True,
-            use_modal_self_inter_outro=True,
-            use_modal_output_block=True,
-            use_modal_wise_shift=False,
-            use_modal_wise_scale=False,
+            use_task=True,
+            _number_of_tasks=2,
+            _task_map={'pbe': 0, TASK: 1},
+            use_task_node_embedding=False,
+            use_task_self_inter_intro=True,
+            use_task_self_inter_outro=True,
+            use_task_output_block=True,
+            use_task_wise_shift=False,
+            use_task_wise_scale=False,
         )
     config.update(model_options)
     with torch.random.fork_rng(devices=[]):
@@ -48,9 +48,9 @@ def save_checkpoint(path, self_connection='nequip', modal=False, **model_options
     return path
 
 
-def reference(path, modal=None):
+def reference(path, task=None):
     return SevenNetCalculator(
-        str(path), device='cpu', modal=modal, radial_table=False,
+        str(path), device='cpu', task=task, radial_table=False,
     )
 
 
@@ -65,10 +65,10 @@ def assert_efs(actual, expected):
         np.testing.assert_allclose(value, ref, rtol=1e-5, atol=atol)
 
 
-def prepared_model(path, modal=None, **options):
+def prepared_model(path, task=None, **options):
     options = {'fused': False, 'radial_table': False, **options}
     return prepare_inference(
-        str(path), InferenceOptions(modal=modal, **options), 'cuda',
+        str(path), InferenceOptions(task=task, **options), 'cuda',
         force_output=False,
     )
 

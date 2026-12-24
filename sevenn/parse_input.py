@@ -8,6 +8,7 @@ import yaml
 
 import sevenn._const as _const
 import sevenn._keys as KEY
+import sevenn.scripts.backward_compatibility as compat
 import sevenn.util as util
 
 
@@ -210,6 +211,12 @@ def read_config_yaml(
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     with open(filename, 'r') as fstream:
         inputs = yaml.safe_load(fstream)
+
+    renamed = {}
+    for config in inputs.values():
+        renamed.update(compat.rename_modal_config(config))
+    if renamed:
+        raise ValueError(f"'modal' is renamed to 'task', use {renamed}")
 
     model_meta, train_meta, data_meta = {}, {}, {}
     for key, config in inputs.items():

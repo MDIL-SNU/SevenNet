@@ -3,6 +3,7 @@ import os
 
 import torch
 
+import sevenn.scripts.backward_compatibility as compat
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 
 description_get_model = (
@@ -39,9 +40,12 @@ def add_args(parser):
     )
     ag.add_argument(
         '-m',
-        '--modal',
-        help='Modality of multi-modal model',
+        '--task',
+        help='Task of multi-task model',
         type=str,
+    )
+    ag.add_argument(
+        '--modal', type=compat.renamed_to('--task'), help=argparse.SUPPRESS
     )
     ag.add_argument(
         '-flashTP',
@@ -108,7 +112,7 @@ def run(args):
     output_prefix = args.output_prefix
     get_parallel = args.get_parallel
     get_serial = not get_parallel
-    modal = args.modal
+    task = args.task
     use_flash = args.enable_flash
     use_cueq = args.enable_cueq
     use_oeq = args.enable_oeq
@@ -126,7 +130,7 @@ def run(args):
 
     if args.compact_checkpoint:
         if any((
-            get_parallel, modal, use_flash, use_cueq, use_oeq, use_lunatp,
+            get_parallel, task, use_flash, use_cueq, use_oeq, use_lunatp,
             use_mliap, mliap_options, args.species_widths,
         )):
             raise ValueError(
@@ -199,9 +203,9 @@ def run(args):
         from sevenn.scripts.deploy import deploy, deploy_parallel
 
         if get_serial:
-            deploy(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy(checkpoint_path, output_prefix, task, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
         else:
-            deploy_parallel(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy_parallel(checkpoint_path, output_prefix, task, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
     else:
         from sevenn import mliap
 
@@ -215,7 +219,7 @@ def run(args):
 
         mliap_module = mliap.SevenNetMLIAPWrapper(
             model_path=checkpoint,
-            modal=modal,
+            task=task,
             use_cueq=use_cueq,
             use_flash=use_flash,
             use_oeq=use_oeq,

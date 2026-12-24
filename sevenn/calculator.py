@@ -19,6 +19,7 @@ from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.nn.sequential import AtomGraphSequential
+from sevenn.scripts.backward_compatibility import modal_attribute, reject_modal
 from sevenn.train.dataload import unlabeled_atoms_to_graph
 
 _OUTPUT_KEYS = (
@@ -172,12 +173,14 @@ class SevenNetCalculator(Calculator):
     You should use LAMMPS for the acceleration.
     """
 
+    modal = modal_attribute
+
     def __init__(
         self,
         model: Union[str, pathlib.PurePath, AtomGraphSequential] = '7net-0',
         file_type: str = 'checkpoint',
         device: Union[torch.device, str] = 'auto',
-        modal: Optional[str] = None,
+        task: Optional[str] = None,
         enable_cueq: bool = False,
         enable_flash: bool = False,
         enable_oeq: bool = False,
@@ -202,8 +205,8 @@ class SevenNetCalculator(Calculator):
             one of 'checkpoint' | 'model_instance'
         device: str | torch.device, default='auto'
             if not given, use CUDA if available
-        modal: str | None, default=None
-            modal (fidelity) if given model is multi-modal model. for 7net-mf-ompa,
+        task: str | None, default=None
+            task (fidelity) if given model is multi-task model. for 7net-mf-ompa,
             it should be one of 'mpa' (MPtrj + sAlex) or 'omat24' (OMat24)
             for 7net-omni, use one of 'mpa', 'omat24', 'matpes_pbe', 'matpes_r2scan',
             'mp_r2scan', 'oc20', 'oc22', 'odac23', 'omol25_low', 'omol25_high',
@@ -232,6 +235,7 @@ class SevenNetCalculator(Calculator):
         radial_r_min: float, default=0.0
             First Hermite knot in angstroms.
         """
+        reject_modal(kwargs)
         super().__init__(**kwargs)
         self.sevennet_config = None
         self.compute_atomic_virial = compute_atomic_virial
@@ -254,7 +258,7 @@ class SevenNetCalculator(Calculator):
             enable_flash=enable_flash,
             enable_oeq=enable_oeq,
             enable_lunatp=enable_lunatp,
-            modal=modal,
+            task=task,
             fused=fused,
             radial_table=radial_table,
             radial_knots=radial_knots,
@@ -286,7 +290,7 @@ class SevenNetCalculator(Calculator):
         self.device = self.prepared.device
         self.type_map = self.prepared.type_map
         self.cutoff = self.prepared.cutoff
-        self.modal = self.prepared.modal
+        self.task = self.prepared.task
         self.sevennet_config = self.prepared.config
         if self.sevennet_config is None and sevennet_config is not None:
             self.sevennet_config = sevennet_config
@@ -304,7 +308,6 @@ class SevenNetCalculator(Calculator):
 
         self._cuda_graph_supported = self.prepared.cuda_graph_supported
         self.cuda_graph = self.prepared.cuda_graph
-        self.prepared.add_invalidation_listener(self._clear_graphs)
         self._graphs: OrderedDict = OrderedDict()  # topology -> entry or None
         self._graphs_seen: OrderedDict = OrderedDict()  # topologies seen once
         self._capture_stream = None  # one stream: cuBLAS keeps a workspace each
@@ -351,11 +354,7 @@ class SevenNetCalculator(Calculator):
 
     @property
     def _fused_exact(self) -> bool:
-        return self.prepared.fused_exact
-
-    def _clear_graphs(self) -> None:
-        self._graphs.clear()
-        self._graphs_seen.clear()
+        return bool(self.fused) and not self.prepared.options.radial_table
 
     _MAX_GRAPHS = 16
     _MAX_SEEN = 64
@@ -626,12 +625,13 @@ class SevenNetCalculator(Calculator):
         if atoms is None:
             raise ValueError('No atoms to evaluate')
         if self.prepared.on_species(atoms.get_atomic_numbers()):
-            self._clear_graphs()  # a copied calculator has no listener
+            self._graphs.clear()  # captured with the replaced weights
+            self._graphs_seen.clear()
         data = AtomGraphData.from_numpy_dict(
             unlabeled_atoms_to_graph(atoms, self.cutoff, with_shift=False)
         )
-        if self.modal:
-            data[KEY.DATA_MODALITY] = self.modal
+        if self.task:
+            data[KEY.DATA_TASK] = self.task
         _sort_edges(data)
 
         if self.cuda_graph and self._cuda_graph_supported:
@@ -671,7 +671,7 @@ class SevenNetD3Calculator(SumCalculator):
         model: Union[str, pathlib.PurePath, AtomGraphSequential] = '7net-0',
         file_type: str = 'checkpoint',
         device: Union[torch.device, str] = 'auto',
-        modal: Optional[str] = None,
+        task: Optional[str] = None,
         enable_cueq: bool = False,
         enable_flash: bool = False,
         enable_oeq: bool = False,
@@ -699,8 +699,8 @@ class SevenNetD3Calculator(SumCalculator):
             one of 'checkpoint' | 'model_instance'
         device: str | torch.device, default='auto'
             if not given, use CUDA if available
-        modal: str | None, default=None
-            modal (fidelity) if given model is multi-modal model.
+        task: str | None, default=None
+            task (fidelity) if given model is multi-task model.
             for 7net-mf-ompa, it should be one of 'mpa' or 'omat24'.
             for 7net-omni, use one of 'mpa', 'omat24', 'matpes_pbe',
             'matpes_r2scan', 'mp_r2scan', 'oc20', 'oc22', 'odac23',
@@ -745,7 +745,7 @@ class SevenNetD3Calculator(SumCalculator):
             model=model,
             file_type=file_type,
             device=device,
-            modal=modal,
+            task=task,
             enable_cueq=enable_cueq,
             enable_flash=enable_flash,
             enable_oeq=enable_oeq,

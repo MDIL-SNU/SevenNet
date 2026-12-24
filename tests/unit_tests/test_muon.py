@@ -12,16 +12,16 @@ from sevenn.train.muon import (
 )
 from sevenn.util import chemical_species_preprocess
 
-_modal = {
-    'use_modality': True,
-    '_number_of_modalities': 2,
-    '_modal_map': {'x1': 0, 'x2': 1},
-    'use_modal_node_embedding': False,
-    'use_modal_self_inter_intro': True,
-    'use_modal_self_inter_outro': True,
-    'use_modal_output_block': True,
-    'use_modal_wise_shift': False,
-    'use_modal_wise_scale': False,
+_task = {
+    'use_task': True,
+    '_number_of_tasks': 2,
+    '_task_map': {'x1': 0, 'x2': 1},
+    'use_task_node_embedding': False,
+    'use_task_self_inter_intro': True,
+    'use_task_self_inter_outro': True,
+    'use_task_output_block': True,
+    'use_task_wise_shift': False,
+    'use_task_wise_scale': False,
 }
 _linear = {'self_connection_type': 'linear'}
 _hyper = {
@@ -96,8 +96,8 @@ class _Reference:
             factor = _muon_shape_factor(*fans)
             return factor * zeropower_via_newtonschulz5(u, g['ns_steps']), lr, wd
         out = torch.zeros_like(p)
-        for (start, stop, _), shape, is_modal in g['e3nn_blocks'][index]:
-            if is_modal:
+        for (start, stop, _), shape, is_task in g['e3nn_blocks'][index]:
+            if is_task:
                 state = s.setdefault((start, stop), {})
                 out[start:stop] = _adam(
                     state, p.grad[start:stop], self.adam['betas'], self.adam['eps']
@@ -142,15 +142,15 @@ def _models(cf, device, n):
 
 
 @pytest.mark.parametrize('device,cuda_graph', _variants)
-@pytest.mark.parametrize('cf', [{}, _linear, _modal, {**_linear, **_modal}])
+@pytest.mark.parametrize('cf', [{}, _linear, _task, {**_linear, **_task}])
 def test_step_matches_per_block_reference(cf, device, cuda_graph):
     m_ref, m_opt = _models(cf, device, 2)
     ref = _Reference(m_ref)
     opt = MuonWithAuxAdam.from_model(m_opt, cuda_graph=cuda_graph, **_hyper)
     names = {id(p): n for n, p in m_ref.named_parameters()}
-    if cf.get('use_modality'):
+    if cf.get('use_task'):
         blocks = ref.muon['e3nn_blocks'].values()
-        assert any(is_modal for block in blocks for _, _, is_modal in block)
+        assert any(is_task for block in blocks for _, _, is_task in block)
     skip = {
         names[id(ref.muon['params'][0])],
         names[id(ref.muon['params'][-1])],
@@ -171,7 +171,7 @@ def test_step_matches_per_block_reference(cf, device, cuda_graph):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='cuda not available')
 def test_cuda_graph_is_bitwise_equal_and_survives_load_state_dict():
-    m1, m2 = _models({**_linear, **_modal}, 'cuda', 2)
+    m1, m2 = _models({**_linear, **_task}, 'cuda', 2)
     o1 = MuonWithAuxAdam.from_model(m1, **_hyper)
     o2 = MuonWithAuxAdam.from_model(m2, cuda_graph=True, **_hyper)
     for step in range(8):
@@ -188,7 +188,7 @@ def test_cuda_graph_is_bitwise_equal_and_survives_load_state_dict():
 
 
 def test_every_trainable_parameter_is_routed_once():
-    model = get_model({**_linear, **_modal})
+    model = get_model({**_linear, **_task})
     muon, adam = build_muon_param_groups(model)
     routed = [id(p) for p in muon['params'] + adam['params']]
     trainable = [id(p) for p in model.parameters() if p.requires_grad]

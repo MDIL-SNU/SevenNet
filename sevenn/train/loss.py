@@ -208,16 +208,16 @@ class StressLoss(LossDefinition):
 
 class L2Regularization(LossDefinition):
     """
-    L2 regularization for task-specific (modal) parameters.
-    Regularizes the last weight view of modal-specific IrrepsLinear layers,
-    which corresponds to the modal input dimension.
+    L2 regularization for task-specific parameters.
+    Regularizes the last weight view of task-specific IrrepsLinear layers,
+    which corresponds to the task input dimension.
     """
 
     def __init__(
         self,
         name: str,
         module_keys: List[str],
-        reg_modal_only: bool = True,
+        reg_task_only: bool = True,
     ):
         super().__init__(
             name=name,
@@ -227,7 +227,7 @@ class L2Regularization(LossDefinition):
             pred_key=None,
         )
         self.module_keys = module_keys
-        self.reg_modal_only = reg_modal_only
+        self.reg_task_only = reg_task_only
 
     def get_loss(self, batch_data: Dict[str, Any], model: Optional[Callable] = None):
         device = batch_data['x'].device
@@ -256,37 +256,37 @@ class L2Regularization(LossDefinition):
         return ret
 
 
-def get_modal_regularization(
+def get_task_regularization(
     config: Dict[str, Any],
     model: Optional[torch.nn.Module] = None,
 ) -> Optional[Tuple[LossDefinition, float]]:
     reg_params = config.get(KEY.REG_PARAM, {})
 
-    modal_param = reg_params.get('modal', {})
-    if not modal_param or not config.get(KEY.USE_MODALITY, False):
+    task_param = reg_params.get('task', {})
+    if not task_param or not config.get(KEY.USE_TASK, False):
         return None
 
     if not model:
-        raise ValueError('modal reg is requested but model is not given.')
+        raise ValueError('task reg is requested but model is not given.')
 
     module_keys_to_reg = []
     for module_key in list(model._modules.keys()):
         for (
-            use_modal_module_key,
-            modal_module_name,
-        ) in CONST.IMPLEMENTED_MODAL_MODULE_DICT.items():
+            use_task_module_key,
+            task_module_name,
+        ) in CONST.IMPLEMENTED_TASK_MODULE_DICT.items():
             if (
-                not config[use_modal_module_key]
-                or modal_module_name not in module_key
+                not config[use_task_module_key]
+                or task_module_name not in module_key
             ):
                 continue
-            elif modal_module_name == 'reduce_input_to_hidden':
+            elif task_module_name == 'reduce_input_to_hidden':
                 continue
             module_keys_to_reg.append(module_key)
 
     return (
-        L2Regularization('L2_modal', module_keys_to_reg, reg_modal_only=True),
-        float(modal_param.get(KEY.REG_WEIGHT, 1e-5)),
+        L2Regularization('L2_task', module_keys_to_reg, reg_task_only=True),
+        float(task_param.get(KEY.REG_WEIGHT, 1e-5)),
     )
 
 
@@ -356,7 +356,7 @@ def get_loss_functions_from_config(
 
     if addi_loss := get_ewc_loss(config):
         loss_functions.append(addi_loss)
-    if addi_loss := get_modal_regularization(config, model):
+    if addi_loss := get_task_regularization(config, model):
         loss_functions.append(addi_loss)
 
     return loss_functions

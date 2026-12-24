@@ -172,8 +172,8 @@ def test_7net_mf_0(atoms_pbc, atoms_mol):
     g1 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_pbc, cutoff))
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
-    g1[KEY.DATA_MODALITY] = 'R2SCAN'
-    g2[KEY.DATA_MODALITY] = 'R2SCAN'
+    g1[KEY.DATA_TASK] = 'R2SCAN'
+    g2[KEY.DATA_TASK] = 'R2SCAN'
 
     model.set_is_batch_data(False)
     g1 = model(g1)
@@ -219,8 +219,8 @@ def test_7net_mf_ompa_mpa(atoms_pbc, atoms_mol):
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
     # mpa
-    g1[KEY.DATA_MODALITY] = 'mpa'
-    g2[KEY.DATA_MODALITY] = 'mpa'
+    g1[KEY.DATA_TASK] = 'mpa'
+    g2[KEY.DATA_TASK] = 'mpa'
 
     model.set_is_batch_data(False)
     g1 = model(g1)
@@ -265,8 +265,8 @@ def test_7net_mf_ompa_omat(atoms_pbc, atoms_mol):
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
     # mpa
-    g1[KEY.DATA_MODALITY] = 'omat24'
-    g2[KEY.DATA_MODALITY] = 'omat24'
+    g1[KEY.DATA_TASK] = 'omat24'
+    g2[KEY.DATA_TASK] = 'omat24'
 
     model.set_is_batch_data(False)
     g1 = model(g1)
@@ -355,8 +355,8 @@ def test_7net_omni_mpa(atoms_pbc, atoms_mol):
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
     # mpa
-    g1[KEY.DATA_MODALITY] = 'mpa'
-    g2[KEY.DATA_MODALITY] = 'mpa'
+    g1[KEY.DATA_TASK] = 'mpa'
+    g2[KEY.DATA_TASK] = 'mpa'
 
     model.set_is_batch_data(False)
     g1 = model(g1)
@@ -403,8 +403,8 @@ def test_7net_omni_i8_mpa(atoms_pbc, atoms_mol):
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
     # mpa
-    g1[KEY.DATA_MODALITY] = 'mpa'
-    g2[KEY.DATA_MODALITY] = 'mpa'
+    g1[KEY.DATA_TASK] = 'mpa'
+    g2[KEY.DATA_TASK] = 'mpa'
 
     model.set_is_batch_data(False)
     g1 = model(g1)
@@ -451,8 +451,8 @@ def test_7net_omni_i12_mpa(atoms_pbc, atoms_mol):
     g2 = AtomGraphData.from_numpy_dict(unlabeled_atoms_to_graph(atoms_mol, cutoff))
 
     # mpa
-    g1[KEY.DATA_MODALITY] = 'mpa'
-    g2[KEY.DATA_MODALITY] = 'mpa'
+    g1[KEY.DATA_TASK] = 'mpa'
+    g2[KEY.DATA_TASK] = 'mpa'
 
     model.set_is_batch_data(False)
     g1 = model(g1)

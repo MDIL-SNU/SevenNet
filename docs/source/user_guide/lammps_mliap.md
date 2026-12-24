@@ -128,7 +128,7 @@ An ML-IAP potential checkpoint can be deployed using ``sevenn get_model`` comman
 sevenn get_model \
     {pretrained_name or checkpoint_path} \
     --use_mliap \
-    --modal {task_name}  # Required when using multi-fidelity model
+    --task {task_name}  # Required when using multi-fidelity model
 ```
 
 

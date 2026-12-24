@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import dataclasses
-import inspect
 import itertools
 import os
 import warnings
-import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import PurePath
 from typing import Any
 
@@ -23,6 +21,7 @@ from .radial_table import _convolutions, supports_radial_table, tabulate_radial
 from .sequential import AtomGraphSequential
 
 _MAX_ATOMIC_NUMBER = 256
+_BACKENDS = ('cueq', 'flash', 'oeq', 'lunatp')
 
 
 def _env_flag(name: str, value: bool | None) -> bool | None:
@@ -40,7 +39,7 @@ class InferenceOptions:
     enable_flash: bool = False
     enable_oeq: bool = False
     enable_lunatp: bool = False
-    modal: str | None = None
+    task: str | None = None
     fused: bool | None = None
     radial_table: bool | None = None
     radial_knots: int | None = None
@@ -51,37 +50,16 @@ class InferenceOptions:
     legacy_table_with_fused: bool = False
 
     @classmethod
-    def from_ase(
-        cls,
-        *,
-        enable_cueq: bool = False,
-        enable_flash: bool = False,
-        enable_oeq: bool = False,
-        enable_lunatp: bool = False,
-        modal: str | None = None,
-        fused: bool | None = None,
-        radial_table: bool | None = None,
-        radial_knots: int | None = None,
-        radial_r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
-        cuda_graph: bool | None = None,
-    ) -> InferenceOptions:
+    def from_ase(cls, **options) -> InferenceOptions:
         """Options from calculator arguments and SEVENNET_ENABLE_* variables."""
-        if fused is None and os.getenv('SEVENNET_ENABLE_FUSED') is not None:
-            fused = os.getenv('SEVENNET_ENABLE_FUSED') == '1'
-        return cls(
-            enable_cueq=os.getenv('SEVENNET_ENABLE_CUEQ') == '1' or enable_cueq,
-            enable_flash=os.getenv('SEVENNET_ENABLE_FLASH') == '1' or enable_flash,
-            enable_oeq=os.getenv('SEVENNET_ENABLE_OEQ') == '1' or enable_oeq,
-            enable_lunatp=(
-                os.getenv('SEVENNET_ENABLE_LUNATP') == '1' or enable_lunatp
-            ),
-            modal=modal,
-            fused=fused,
-            radial_table=radial_table,
-            radial_knots=radial_knots,
-            radial_r_min=radial_r_min,
-            cuda_graph=cuda_graph,
-        )
+        self = cls(**options)
+        for name in _BACKENDS:
+            if os.getenv(f'SEVENNET_ENABLE_{name.upper()}') == '1':
+                setattr(self, f'enable_{name}', True)
+        fused = os.getenv('SEVENNET_ENABLE_FUSED')
+        if self.fused is None and fused is not None:
+            self.fused = fused == '1'
+        return self
 
     @classmethod
     def from_mliap(cls, potential: Any) -> InferenceOptions:
@@ -105,11 +83,8 @@ class InferenceOptions:
         if os.getenv('SEVENN_MLIAP_RADIAL_TABLE') in ('0', '1'):
             legacy = False
         return cls(
-            enable_cueq=bool(stored('use_cueq', False)),
-            enable_flash=bool(stored('use_flash', False)),
-            enable_oeq=bool(stored('use_oeq', False)),
-            enable_lunatp=bool(stored('use_lunatp', False)),
-            modal=stored('modal'),
+            **{f'enable_{name}': bool(stored(f'use_{name}')) for name in _BACKENDS},
+            task=stored('task', stored('modal')),  # 'modal' before the rename
             fused=_env_flag('SEVENN_MLIAP_FUSED', stored('use_fused', False)),
             radial_table=_env_flag('SEVENN_MLIAP_RADIAL_TABLE', table),
             radial_knots=knots,
@@ -174,95 +149,6 @@ class InferenceOptions:
         )
 
 
-@dataclasses.dataclass
-class PrepareContext:
-    """What a radial strategy may read while it converts the model."""
-
-    model: AtomGraphSequential
-    device: torch.device
-    options: InferenceOptions
-    requested: InferenceOptions
-    modal: str | None
-    checkpoint: Any = None
-    batch: bool = False
-    claimed: set[str] = dataclasses.field(default_factory=set)
-
-    @property
-    def config(self) -> dict[str, Any] | None:
-        return None if self.checkpoint is None else self.checkpoint.config
-
-    def build_reference(self) -> AtomGraphSequential:
-        return self.checkpoint.build_model()
-
-    def unclaimed_convolutions(self) -> list[str]:
-        return [
-            name for name, _ in _convolutions(self.model)
-            if name not in self.claimed
-        ]
-
-
-class RadialStrategy:
-    """How the radial weights of the convolutions it claims are produced."""
-
-    name = ''
-    species_dependent = False
-
-    def __init__(self) -> None:
-        self.modules: Sequence[str] = ()
-        self.fused: Sequence[str] = ()
-
-    def apply(self, context: PrepareContext) -> bool:
-        """Convert the model in place; return whether anything is covered."""
-        raise NotImplementedError
-
-    def on_species(
-        self, numbers: Sequence[int], before_change: Callable[[], None]
-    ) -> bool:
-        """Call before_change, then specialize; return whether it changed."""
-        return False
-
-
-class FusedRadial(RadialStrategy):
-    """LunaTP kernels that evaluate the radial weights themselves."""
-
-    name = 'fused'
-
-    def apply(self, context: PrepareContext) -> bool:
-        options = context.options
-        if not options.fused:
-            return False
-        from .lunatp_fused import prepare_fused_inference
-
-        self.model = context.model
-        self.species: set[int] = set()
-        names = prepare_fused_inference(
-            context.model, context.build_reference, context.modal,
-            options.radial_knots if options.radial_table else 0,
-            options.radial_r_min, first=options.fused_first_layer,
-        )
-        if not names:
-            if context.requested.fused:
-                warnings.warn('fused: no convolution of this model is covered')
-            return False
-        self.modules = self.fused = list(names)
-        self.species_dependent = True
-        context.claimed.update(names)
-        return True
-
-    def on_species(self, numbers, before_change) -> bool:
-        if self.species.issuperset(numbers):
-            return False
-        from .lunatp_fused import specialize_fused_species
-
-        before_change()
-        self.species.update(numbers)
-        type_map = self.model.type_map
-        specialize_fused_species(
-            self.model, [type_map[z] for z in sorted(self.species)]
-        )
-        return True
-
-
 def _cuda_table_kernel(device: torch.device) -> bool:
     if device.type != 'cuda':
         return False
@@ -288,29 +174,6 @@ def _cuda_table_kernel(device: torch.device) -> bool:
     return True
 
 
-class HermiteTable(RadialStrategy):
-    """Cubic Hermite tables for radial networks that depend only on length."""
-
-    name = 'table'
-
-    def apply(self, context: PrepareContext) -> bool:
-        options = context.options
-        if not options.radial_table or not context.unclaimed_convolutions():
-            return False
-        self.modules = tabulate_radial(
-            context.model, options.radial_knots, options.radial_r_min,
-            kernel=_cuda_table_kernel(context.device), exclude=context.claimed,
-        )
-        context.claimed.update(self.modules)
-        return bool(self.modules)
-
-
-def _weak(callback: Callable[[], None]):
-    if inspect.ismethod(callback):
-        return weakref.WeakMethod(callback)
-    return lambda: callback
-
-
 class PreparedModel:
     """A model ready for inference and what its callers need to know."""
 
@@ -319,49 +182,28 @@ class PreparedModel:
         model: AtomGraphSequential,
         device: torch.device,
         options: InferenceOptions,
-        modal: str | None = None,
-        config: dict[str, Any] | None = None,
-        strategies: Sequence[RadialStrategy] = (),
-        cuda_graph_supported: bool = False,
+        task: str | None,
+        config: dict[str, Any] | None,
+        fused: list[str],
+        cuda_graph_supported: bool,
     ) -> None:
         self.model = model
         self.device = device
         self.options = options
         self.cuda_graph_supported = cuda_graph_supported
-        self.modal = modal
+        self.task = task
         self.config = config
         self.cutoff = float(model.cutoff)
         self.type_map = model.type_map
-        self.strategies = list(strategies)
+        self.fused = fused  # names of the modules that run fused kernels
         self.species: set[int] = set()
-        self._species_mask: torch.Tensor | None = None
-        self._listeners: list = []
-        self._precompiled = False
-
-    @property
-    def fused(self) -> list[str]:
-        """Names of the modules that run fused kernels."""
-        return [name for s in self.strategies for name in s.fused]
-
-    @property
-    def fused_exact(self) -> bool:
-        return bool(self.fused) and not self.options.radial_table
+        self.species_mask = torch.zeros(
+            _MAX_ATOMIC_NUMBER, dtype=torch.bool, device=device
+        )
 
     @property
     def cuda_graph(self) -> bool:
         return bool(self.options.cuda_graph)
-
-    @property
-    def prune_species(self) -> bool:
-        return any(s.species_dependent for s in self.strategies)
-
-    @property
-    def species_mask(self) -> torch.Tensor:
-        if self._species_mask is None:
-            self._species_mask = torch.zeros(
-                _MAX_ATOMIC_NUMBER, dtype=torch.bool, device=self.device
-            )
-        return self._species_mask
 
     def summary(self) -> list[str]:
         lines = []
@@ -375,35 +217,19 @@ class PreparedModel:
             )
         return lines
 
-    def add_invalidation_listener(self, callback: Callable[[], None]) -> None:
-        """Call ``callback`` before weights or modules of the model change."""
-        self._listeners.append(_weak(callback))
-
-    def __getstate__(self) -> dict[str, Any]:
-        state = self.__dict__.copy()
-        state['_listeners'] = []  # weak methods cannot be pickled
-        return state
-
-    def _before_change(self) -> None:
-        for ref in self._listeners:
-            callback = ref()
-            if callback is not None:
-                callback()
-
     def precompile(self, plans=()) -> None:
         """Build ``plans`` and the kernels the modules load when they are called."""
         from . import lunatp_helper
 
         # on_species replaces modules: they are final once the species are known
-        self._precompiled = not self.prune_species or bool(self.species)
+        final = not self.fused or self.species
         lunatp_helper.auto_precompile_modules(
-            self.model if self._precompiled else (), plans=plans,
-            device=self.device,
+            self.model if final else (), plans=plans, device=self.device,
         )
 
     def on_species(self, atomic_numbers) -> bool:
-        """Offer the species of the next input; return True if the model changed."""
-        if not self.prune_species:
+        """Specialize fused modules for new species; return True if any is new."""
+        if not self.fused:
             return False
         if isinstance(atomic_numbers, torch.Tensor):
             numbers = atomic_numbers.to(torch.int64)
@@ -414,18 +240,17 @@ class PreparedModel:
             numbers = np.unique(np.asarray(atomic_numbers)).tolist()
             if self.species.issuperset(numbers):
                 return False
-        changed = False
+        from .lunatp_fused import specialize_fused_species
+
+        species = self.species.union(numbers)
         with kernels.collect() as requests:
-            for strategy in self.strategies:
-                if strategy.species_dependent:
-                    changed |= bool(
-                        strategy.on_species(tuple(numbers), self._before_change)
-                    )
-        self.species.update(numbers)
+            specialize_fused_species(
+                self.model, [self.type_map[z] for z in sorted(species)]
+            )
+        self.species = species
         self.species_mask[numbers] = True
-        if changed or not self._precompiled:
-            self.precompile(requests)
-        return changed
+        self.precompile(requests)
+        return True
 
 
 def _prepare(source, options, device, batch, force_output, convert_instance):
@@ -454,42 +279,48 @@ def _prepare(source, options, device, batch, force_output, convert_instance):
         model.requires_grad_(False)
     model.set_is_batch_data(batch)
 
-    modal = options.modal
-    if model.modal_map:
-        available = list(model.modal_map)
-        if not modal:
-            raise ValueError(f'modal argument missing (avail: {available})')
-        if modal not in available:
-            raise ValueError(f'unknown modal {modal} (not in {available})')
-    elif modal:
+    task = options.task
+    if model.task_map:
+        available = list(model.task_map)
+        if not task:
+            raise ValueError(f'task argument missing (avail: {available})')
+        if task not in available:
+            raise ValueError(f'unknown task {task} (not in {available})')
+    elif task:
         warnings.warn(
-            f'modal={modal} is ignored as model has no modal_map', stacklevel=4
+            f'task={task} is ignored as model has no task_map', stacklevel=4
         )
-        modal = None
+        task = None
 
     if not force_output:
         model.delete_module_by_key('force_output')
     model.to(device)
     model.eval()
 
-    context = PrepareContext(
-        model=model,
-        device=device,
-        options=options.resolve(
-            model, device, checkpoint is not None, convert_instance
-        ),
-        requested=options,
-        modal=modal,
-        checkpoint=checkpoint,
-        batch=batch,
+    resolved = options.resolve(
+        model, device, checkpoint is not None, convert_instance
     )
-    strategies = []
-    for strategy_cls in (FusedRadial, HermiteTable):
-        strategy = strategy_cls()
-        if strategy.apply(context):
-            strategies.append(strategy)
+    knots, r_min = resolved.radial_knots, resolved.radial_r_min
+    fused = []
+    if resolved.fused:
+        from .lunatp_fused import prepare_fused_inference
+
+        fused = prepare_fused_inference(
+            model, checkpoint.build_model, task,
+            knots if resolved.radial_table else 0, r_min,
+            first=resolved.fused_first_layer,
+        )
+        if not fused and options.fused:
+            warnings.warn('fused: no convolution of this model is covered')
+    if resolved.radial_table and any(
+        name not in fused for name, _ in _convolutions(model)
+    ):
+        tabulate_radial(
+            model, knots, r_min, kernel=_cuda_table_kernel(device), exclude=fused
+        )
     return PreparedModel(
-        model, device, context.options, modal, context.config, strategies,
+        model, device, resolved, task,
+        None if checkpoint is None else checkpoint.config, fused,
         options.supports_cuda_graph(model, device, checkpoint is not None),
     )
 
@@ -524,7 +355,7 @@ def species_modules(prepared: PreparedModel, widths: Sequence[int] = ()) -> list
     numbers = sorted(prepared.type_map)
     if any(width < 1 or width > len(numbers) for width in widths):
         raise ValueError(f'species widths must be in [1, {len(numbers)}]')
-    if not (widths and prepared.prune_species):
+    if not (widths and prepared.fused):
         return list(prepared.model.modules())
     modules: list[nn.Module] = []
     for width in sorted(set(widths)):
@@ -534,10 +365,8 @@ def species_modules(prepared: PreparedModel, widths: Sequence[int] = ()) -> list
 
 
 def precompile_inference(
-    source: str | PurePath | Any,
-    modal: str | None = None,
+    checkpoint: Any,
     jobs: int | None = None,
-    *,
     species_widths: Sequence[int] = (),
     wide: bool = False,
 ) -> int:
@@ -547,20 +376,15 @@ def precompile_inference(
     from ._mliap_ghost_folding import GhostFolding
     from .lunatp_fused import request_wide_kernels
 
-    if isinstance(source, (str, PurePath)):
-        from sevenn.util import load_checkpoint
-
-        source = load_checkpoint(str(source)).compact_for_inference()
-    if modal is None:
-        modal = next(iter(source.config.get(KEY.MODAL_MAP) or ()), None)
+    task = next(iter(checkpoint.config.get(KEY.TASK_MAP) or ()), None)
     device = torch.device('cuda', torch.cuda.current_device())
     modules: list[nn.Module] = []
     with lunatp_helper.no_auto_precompile(), kernels.collect() as requests:
         for fused, radial_table in itertools.product((None, False), repeat=2):
             prepared = prepare_inference(
-                source,
+                checkpoint,
                 InferenceOptions(
-                    enable_lunatp=True, modal=modal, fused=fused,
+                    enable_lunatp=True, task=task, fused=fused,
                     radial_table=radial_table,
                 ),
                 device,

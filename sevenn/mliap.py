@@ -29,6 +29,7 @@ from sevenn.nn.inference_prepare import (
     prepare_inference,
     species_modules,
 )
+from sevenn.scripts.backward_compatibility import reject_modal
 from sevenn.util import load_checkpoint, pretrained_name_to_path
 
 _ALL_ATOM_TYPES = '_mliap_all_atom_types'
@@ -139,6 +140,7 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         kernels by default. Single-rank CUDA enables replay except with FlashTP.
         """
 
+        reject_modal(kwargs)
         super().__init__()
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -163,7 +165,7 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         self.use_flash = kwargs.get('use_flash', False)
         self.use_oeq = kwargs.get('use_oeq', False)
         self.use_lunatp = kwargs.get('use_lunatp', False)
-        self.modal = kwargs.get('modal', None)
+        self.task = kwargs.get('task')
         self.use_cuda_graph = kwargs.get('use_cuda_graph')
         self.use_radial_table = kwargs.get('use_radial_table')
         self.use_fused = kwargs.get('use_fused')
@@ -180,15 +182,15 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
 
         # extract configs
         config = self.cp.config
-        if self.modal is None:
-            assert config.get(KEY.MODAL_MAP, None) is None, (
-                'Modal not given but model has modal_map: '
-                f'{list(config[KEY.MODAL_MAP].keys())}'
+        if self.task is None:
+            assert config.get(KEY.TASK_MAP, None) is None, (
+                'Task not given but model has task_map: '
+                f'{list(config[KEY.TASK_MAP].keys())}'
             )
         else:
-            assert self.modal in config[KEY.MODAL_MAP], (
-                f'Modal {self.modal} not found in model.modal_map: '
-                f'{list(config[KEY.MODAL_MAP].keys())}'
+            assert self.task in config[KEY.TASK_MAP], (
+                f'Task {self.task} not found in model.task_map: '
+                f'{list(config[KEY.TASK_MAP].keys())}'
             )
 
         self.cutoff = float(config[KEY.CUTOFF])
@@ -349,9 +351,10 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         nlocal = lmp_data.nlocal
         prepared = self.prepared
         edge_vectors = data[KEY.EDGE_VEC].requires_grad_(True)
-        prepared.on_species(data[KEY.ATOMIC_NUMBERS])
-        if prepared.modal is not None:
-            data[KEY.DATA_MODALITY] = prepared.modal
+        if prepared.on_species(data[KEY.ATOMIC_NUMBERS]) and self.graph is not None:
+            self.graph.invalidate()  # captured with the replaced weights
+        if prepared.task is not None:
+            data[KEY.DATA_TASK] = prepared.task
 
         output = prepared.model(data)
         pred_atomic_energies = output[KEY.ATOMIC_ENERGY].view(-1)

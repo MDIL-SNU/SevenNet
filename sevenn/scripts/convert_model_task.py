@@ -9,7 +9,7 @@ import sevenn._const as CONST
 import sevenn._keys as KEY
 from sevenn.model_build import build_E3_equivariant_model
 
-modal_module_dict = CONST.IMPLEMENTED_MODAL_MODULE_DICT
+task_module_dict = CONST.IMPLEMENTED_TASK_MODULE_DICT
 
 
 def _get_scalar_index(irreps: Irreps) -> List[int]:
@@ -17,7 +17,7 @@ def _get_scalar_index(irreps: Irreps) -> List[int]:
     for idx, (_, (l, p)) in enumerate(irreps):  # noqa
         if (
             l == 0 and p == 1
-        ):  # get index of parameter for scalar (0e), which is used for modality
+        ):  # get index of parameter for scalar (0e), which is used for task
             scalar_indices.append(idx)
 
     return scalar_indices
@@ -31,15 +31,15 @@ def _linear_with_weight(
     return linear
 
 
-def _erase_linear_modal_params(
+def _erase_linear_task_params(
     model_state_dct: Dict[str, torch.Tensor],
-    erase_modal_indices: List[int],
+    erase_task_indices: List[int],
     key: str,
     irreps_in: Irreps,
     irreps_out: Irreps,
 ) -> torch.Tensor:
     orig_input_dim = irreps_in.count('0e')
-    new_input_dim = orig_input_dim - len(erase_modal_indices)
+    new_input_dim = orig_input_dim - len(erase_task_indices)
 
     orig_weight = model_state_dct[key + '.linear.weight']
     scalar_idx = _get_scalar_index(irreps_in)
@@ -71,7 +71,7 @@ def _get_bias_or_zeros(
     )
 
 
-def _get_modal_weight_as_bias(
+def _get_task_weight_as_bias(
     model_state_dct: Dict[str, torch.Tensor],
     key: str,
     ref_index: int,
@@ -85,17 +85,17 @@ def _get_modal_weight_as_bias(
     orig_bias = _get_bias_or_zeros(model_state_dct, key, output_dim)
 
     linear = _linear_with_weight(irreps_in, irreps_out, orig_weight)
-    modal_weight = list(linear.weight_views())[-1]
+    task_weight = list(linear.weight_views())[-1]
 
-    new_bias = orig_bias + modal_weight[ref_index] / math.sqrt(input_dim)
+    new_bias = orig_bias + task_weight[ref_index] / math.sqrt(input_dim)
 
     return new_bias
 
 
-def _append_modal_weight(
+def _append_task_weight(
     model_state_dct: Dict[str, torch.Tensor],  # state dict to be targeted
     key: str,  # linear weight modune name
-    irreps_in: Irreps,  # irreps_in before modality append
+    irreps_in: Irreps,  # irreps_in before task append
     irreps_out: Irreps,
     append_number: int,
 ) -> torch.Tensor:
@@ -111,7 +111,7 @@ def _append_modal_weight(
 
     new_weight_list = []
 
-    # TODO: combine following as function with _erase_linear_modal_params
+    # TODO: combine following as function with _erase_linear_task_params
 
     for idx, l_p_weight in enumerate(linear_weight_list):
         new_weight = torch.reshape(l_p_weight, (1, -1)).squeeze()
@@ -135,28 +135,28 @@ def _append_modal_weight(
     return append_weight
 
 
-def get_single_modal_model_dct(
+def get_single_task_model_dct(
     model_state_dct: Dict[str, torch.Tensor],
     config: Dict[str, Any],
-    ref_modal: str,
+    ref_task: str,
     from_processing_cp: bool = False,
     is_deploy: bool = False,
 ) -> Dict[str, torch.Tensor]:
     """
-    Convert multimodal model state dictionary to single modal model.
-    Modal is selected by `ref_modal`
-    Learned linear biases are retained when modality weights are folded away.
-    Modality-specific shifts and scales are selected independently.
+    Convert multitask model state dictionary to single task model.
+    Task is selected by `ref_task`
+    Learned linear biases are retained when task weights are folded away.
+    Task-specific shifts and scales are selected independently.
 
-    `model_state_dct`: model state dictionary from multimodal checkpoint file
+    `model_state_dct`: model state dictionary from multitask checkpoint file
     `config`: dictionary containing configuration of the checkpoint model
-    `ref_modal`: modal that are going to be converted
-    `from_processing_cp`: if True, use modal_map of the checkpoint file
-    `is_deploy`: if True, model is build with single-modal shift and scale
+    `ref_task`: task that are going to be converted
+    `from_processing_cp`: if True, use task_map of the checkpoint file
+    `is_deploy`: if True, model is build with single-task shift and scale
     """
     if (
-        not from_processing_cp and not config[KEY.USE_MODALITY]
-    ):  # model is already single modal
+        not from_processing_cp and not config[KEY.USE_TASK]
+    ):  # model is already single task
         return model_state_dct
 
     config[KEY.USE_BIAS_IN_LINEAR] = True
@@ -165,31 +165,31 @@ def get_single_modal_model_dct(
     model = build_E3_equivariant_model(config)
     del config['_deploy']
     key_add = '_cp' if from_processing_cp else ''
-    modal_type_dict = config[KEY.MODAL_MAP + key_add]
-    erase_modal_indices = range(len(modal_type_dict.keys()))  # starts with 0
+    task_type_dict = config[KEY.TASK_MAP + key_add]
+    erase_task_indices = range(len(task_type_dict.keys()))  # starts with 0
 
-    if ref_modal != 'common':
+    if ref_task != 'common':
         try:
-            ref_modal_index = modal_type_dict[ref_modal]
+            ref_task_index = task_type_dict[ref_task]
         except:
             raise KeyError(
-                f'{ref_modal} not in modal type. Use one of'
-                f' {modal_type_dict.keys()}.'
+                f'{ref_task} not in task type. Use one of'
+                f' {task_type_dict.keys()}.'
             )
 
     for module_key in model._modules.keys():
         for (
-            use_modal_module_key,
-            modal_module_name,
-        ) in modal_module_dict.items():
+            use_task_module_key,
+            task_module_name,
+        ) in task_module_dict.items():
             irreps_out = Irreps(model.get_irreps_in(module_key, 'irreps_out'))
             # TODO: directly using "irreps_in" might not be compatible
             # when changing `nn/linear.py`
             output_dim = irreps_out.count('0e')
             if (
-                config[use_modal_module_key]
-                and modal_module_name in module_key
-            ):  # this module is used for giving modality
+                config[use_task_module_key]
+                and task_module_name in module_key
+            ):  # this module is used for giving task
 
                 irreps_in = Irreps(
                     model.get_irreps_in(module_key, 'irreps_in')
@@ -197,28 +197,28 @@ def get_single_modal_model_dct(
 
                 new_bias = (
                     _get_bias_or_zeros(model_state_dct, module_key, output_dim)
-                    if ref_modal == 'common'
-                    else _get_modal_weight_as_bias(
+                    if ref_task == 'common'
+                    else _get_task_weight_as_bias(
                         model_state_dct,
                         module_key,
-                        ref_modal_index,
+                        ref_task_index,
                         irreps_in,  # type: ignore
                         irreps_out,  # type: ignore
                     )
                 )
-                erased_modal_weight = _erase_linear_modal_params(
+                erased_task_weight = _erase_linear_task_params(
                     model_state_dct,
-                    erase_modal_indices,
+                    erase_task_indices,
                     module_key,
                     irreps_in,  # type: ignore
                     irreps_out,  # type: ignore
                 )
 
                 model_state_dct[module_key + '.linear.weight'] = (
-                    erased_modal_weight
+                    erased_task_weight
                 )
                 model_state_dct[module_key + '.linear.bias'] = new_bias
-            elif modal_module_name in module_key:
+            elif task_module_name in module_key:
                 model_state_dct[module_key + '.linear.bias'] = (
                     _get_bias_or_zeros(model_state_dct, module_key, output_dim)
                 )
@@ -228,57 +228,57 @@ def get_single_modal_model_dct(
         model_state_dct, final_block_key, 1
     )
 
-    if config[KEY.USE_MODAL_WISE_SHIFT] or config[KEY.USE_MODAL_WISE_SCALE]:
+    if config[KEY.USE_TASK_WISE_SHIFT] or config[KEY.USE_TASK_WISE_SCALE]:
         rescaler_names = []
-        if config[KEY.USE_MODAL_WISE_SHIFT]:
+        if config[KEY.USE_TASK_WISE_SHIFT]:
             rescaler_names.append('shift')
-        if config[KEY.USE_MODAL_WISE_SCALE]:
+        if config[KEY.USE_TASK_WISE_SCALE]:
             rescaler_names.append('scale')
-        config[KEY.USE_MODAL_WISE_SHIFT] = False
-        config[KEY.USE_MODAL_WISE_SCALE] = False
+        config[KEY.USE_TASK_WISE_SHIFT] = False
+        config[KEY.USE_TASK_WISE_SCALE] = False
         for rescaler_name in rescaler_names:
             rescaler_key = 'rescale_atomic_energy.' + rescaler_name
-            rescaler = model_state_dct[rescaler_key][ref_modal_index]
+            rescaler = model_state_dct[rescaler_key][ref_task_index]
             model_state_dct.update({rescaler_key: rescaler})
             config.update({rescaler_name: rescaler})
 
-    config[KEY.USE_MODALITY] = False
-    config.pop(KEY.MODAL_MAP, None)
-    config.pop(KEY.NUM_MODALITIES, None)
+    config[KEY.USE_TASK] = False
+    config.pop(KEY.TASK_MAP, None)
+    config.pop(KEY.NUM_TASKS, None)
 
     return model_state_dct
 
 
-def append_modality_to_model_dct(
+def append_task_to_model_dct(
     model_state_dct: Dict[str, torch.Tensor],
     config: Dict[str, Any],
-    orig_num_modal: int,
-    append_modal_length: int,
+    orig_num_task: int,
+    append_task_length: int,
 ) -> Dict[str, torch.Tensor]:
     """
-    Append modal-wise parameters to the original linear layers.
-    This enables expanding modal to single/multi modal model checkpoint.
+    Append task-wise parameters to the original linear layers.
+    This enables expanding task to single/multi task model checkpoint.
 
-    `model_state_dct`: model state dictionary from multimodal checkpoint file
+    `model_state_dct`: model state dictionary from multitask checkpoint file
     `config`: dictionary containing configuration of the checkpoint model
-            + modality appended
-    `orig_num_modal`: Number of modality used in original checkpoint
-    `append_modal_length`: Number of modality to be appended in new checkpoint.
+            + task appended
+    `orig_num_task`: Number of task used in original checkpoint
+    `append_task_length`: Number of task to be appended in new checkpoint.
     """
-    config_num_modal = config[KEY.NUM_MODALITIES]
-    config.update({KEY.NUM_MODALITIES: orig_num_modal, KEY.USE_MODALITY: True})
+    config_num_task = config[KEY.NUM_TASKS]
+    config.update({KEY.NUM_TASKS: orig_num_task, KEY.USE_TASK: True})
 
     model = build_E3_equivariant_model(config)
 
     for module_key in model._modules.keys():
         for (
-            use_modal_module_key,
-            modal_module_name,
-        ) in modal_module_dict.items():
+            use_task_module_key,
+            task_module_name,
+        ) in task_module_dict.items():
             if (
-                config[use_modal_module_key]
-                and modal_module_name in module_key
-            ):  # this module is used for giving modality
+                config[use_task_module_key]
+                and task_module_name in module_key
+            ):  # this module is used for giving task
                 irreps_in = model.get_irreps_in(
                     module_key, 'irreps_in'
                 )
@@ -287,14 +287,14 @@ def append_modality_to_model_dct(
                 irreps_out = model.get_irreps_in(module_key, 'irreps_out')
                 irreps_in, irreps_out = Irreps(irreps_in), Irreps(irreps_out)
 
-                append_weight = _append_modal_weight(
+                append_weight = _append_task_weight(
                     model_state_dct,
                     module_key,
                     irreps_in,  # type: ignore
                     irreps_out,  # type: ignore
-                    append_modal_length,
+                    append_task_length,
                 )
                 model_state_dct[module_key + '.linear.weight'] = append_weight
-    config[KEY.NUM_MODALITIES] = config_num_modal
+    config[KEY.NUM_TASKS] = config_num_task
 
     return model_state_dct

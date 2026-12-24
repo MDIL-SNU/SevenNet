@@ -356,7 +356,7 @@ def _precompile_marker(config: dict, order: int) -> str:
     defaults = DEFAULT_E3_EQUIVARIANT_MODEL_CONFIG
     model_keys = defaults.keys() | MODEL_CONFIG_CONDITION.keys() | {
         KEY.MODEL_TYPE, KEY.DTYPE, KEY.NUM_SPECIES,
-        KEY.USE_MODALITY, KEY.NUM_MODALITIES,
+        KEY.USE_TASK, KEY.NUM_TASKS,
     }
     model = {
         key: config.get(key, defaults.get(key))

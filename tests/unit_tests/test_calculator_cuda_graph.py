@@ -154,17 +154,17 @@ def test_eager_reuses_topology(monkeypatch):
         assert make_graph.call_count == expected_calls
 
 
-def test_multimodal_model_has_no_host_sync():
+def test_multitask_model_has_no_host_sync():
     from sevenn import _keys as KEY
     from sevenn.atom_graph_data import AtomGraphData
     from sevenn.train.dataload import unlabeled_atoms_to_graph
 
-    calc = SevenNetCalculator('7net-mf-0', modal='R2SCAN', device='cuda')
+    calc = SevenNetCalculator('7net-mf-0', task='R2SCAN', device='cuda')
     atoms = _rattled_si(1)
     data = AtomGraphData.from_numpy_dict(
         unlabeled_atoms_to_graph(atoms, calc.cutoff)
     )
-    data[KEY.DATA_MODALITY] = calc.modal
+    data[KEY.DATA_TASK] = calc.task
     data.to(calc.device)
     calc.model(data.clone())
     mode = torch.cuda.get_sync_debug_mode()

@@ -12,7 +12,7 @@ import sevenn._keys as KEY
 from sevenn.logger import Logger
 from sevenn.model_build import build_E3_equivariant_model
 from sevenn.scripts.processing_continue import (
-    convert_modality_of_checkpoint_state_dct,
+    convert_task_of_checkpoint_state_dct,
 )
 from sevenn.train.reewc.rehearsal import (
     build_memory_loader,
@@ -118,7 +118,7 @@ def train_v2(config: Dict[str, Any], working_dir: str) -> None:
     import sevenn.train.aselmdb_dataset as aselmdb_dataset
     import sevenn.train.atoms_dataset as atoms_dataset
     import sevenn.train.graph_dataset as graph_dataset
-    import sevenn.train.modal_dataset as modal_dataset
+    import sevenn.train.task_dataset as task_dataset
 
     from .processing_by_batch import (
         processing_by_batch,
@@ -159,10 +159,10 @@ def train_v2(config: Dict[str, Any], working_dir: str) -> None:
     # Load datasets based on type
     dataset_type = config[KEY.DATASET_TYPE]
     if (
-        config.get(KEY.USE_MODALITY, False)
+        config.get(KEY.USE_TASK, False)
         and not config[KEY.DATASET_TYPE] == 'custom'
     ):
-        datasets = modal_dataset.from_config(config, working_dir)
+        datasets = task_dataset.from_config(config, working_dir)
     elif dataset_type == 'graph':
         datasets = graph_dataset.from_config(
             config, working_dir, dataset_keys=reewc_dataset_keys(config)
@@ -248,7 +248,7 @@ def train(config, working_dir: str):
 
     trainer = Trainer.from_config(model, config)
     if state_dicts:
-        state_dicts = convert_modality_of_checkpoint_state_dct(config, state_dicts)
+        state_dicts = convert_task_of_checkpoint_state_dct(config, state_dicts)
         trainer.load_state_dicts(*state_dicts, strict=False)
 
     log.print_model_info(model, config)

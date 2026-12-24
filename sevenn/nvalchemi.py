@@ -10,6 +10,7 @@ from torch import nn
 
 import sevenn._keys as key
 from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
+from sevenn.scripts.backward_compatibility import modal_attribute
 
 try:
     from nvalchemi.data import AtomicData, Batch
@@ -39,11 +40,13 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
     The model and the input data must be on the same device.
     """
 
+    modal = modal_attribute
+
     def __init__(
         self,
         model: AtomGraphSequential | str | Path,
         *,
-        modal: str | None = None,
+        task: str | None = None,
         enable_cueq: bool = False,
         enable_flash: bool = False,
         enable_oeq: bool = False,
@@ -59,7 +62,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
                 enable_flash=enable_flash,
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
-                modal=modal,
+                task=task,
                 fused=False,
                 radial_table=None if radial_table else False,
                 cuda_graph=False,
@@ -69,7 +72,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             convert_instance=True,
         )
         self.model = model = prepared.model
-        self.modal = prepared.modal
+        self.task = prepared.task
 
         self.model_config = ModelConfig(
             outputs=frozenset({'energy', 'forces', 'stress'}),
@@ -135,8 +138,8 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             key.BATCH: batch_idx,
             key.CELL_VOLUME: volume,
         }
-        if self.modal is not None:
-            graph[key.DATA_MODALITY] = [self.modal] * data.num_graphs
+        if self.task is not None:
+            graph[key.DATA_TASK] = [self.task] * data.num_graphs
         return graph
 
     def adapt_output(

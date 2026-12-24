@@ -1231,7 +1231,7 @@ class FusedFirstLayer(nn.Module):
 
 
 def collapse_first_layer(
-    model: nn.Module, reference: nn.Module, modal: str | None = None
+    model: nn.Module, reference: nn.Module, task: str | None = None
 ) -> list[str]:
     """Fuse the first convolution with its adjacent linears in a tabulated model.
 
@@ -1265,8 +1265,8 @@ def collapse_first_layer(
     reference = _copy_cpu_double(reference)
     reference.set_is_batch_data(False)
     reference.eval()
-    if modal is not None:
-        reference.prepare_modal_deploy(modal)
+    if task is not None:
+        reference.prepare_task_deploy(task)
     first = FusedFirstLayer(conv, reference, trio)
     model._modules[trio[0]] = nn.Identity()
     model._modules[trio[1]] = first
@@ -1274,7 +1274,18 @@ def collapse_first_layer(
     return trio
 
 
-def _fuse_radial_conv(model, knots, r_min):
+def fuse_radial_conv(
+    model: nn.Module,
+    knots: int | None = 0,
+    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
+) -> list[str]:
+    """
+    In place: every LunaTP convolution of a serial model whose radial MLP is
+    an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
+    LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
+    With None, use the default spacing. A positive count sets the number of knots.
+    With zero knots, evaluate weights for each distinct distance.
+    """
     from e3nn.nn import FullyConnectedNet
 
     if knots is not None and (knots < 0 or knots == 1):
@@ -1284,7 +1295,7 @@ def _fuse_radial_conv(model, knots, r_min):
         raise ValueError(f'radial_r_min must be in [0, {cutoff})')
     emb = model._modules['edge_embedding']
     if getattr(emb, 'distance_transform', None) is not None:
-        return [], []
+        return []
     changed, fused = [], []
     for name, conv in _convolutions(model):
         if (
@@ -1308,45 +1319,23 @@ def _fuse_radial_conv(model, knots, r_min):
     ):
         model._modules['edge_embedding'] = FusedEdgeGeometry(emb)
         changed.append('edge_embedding')
-    return changed, fused
-
-
-def fuse_radial_conv(
-    model: nn.Module,
-    knots: int | None = 0,
-    r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
-) -> list[str]:
-    """
-    In place: every LunaTP convolution of a serial model whose radial MLP is
-    an e3nn FullyConnectedNet [n, h, h, W] of the edge embedding becomes a
-    LunaTPFusedRadialConvolution. Inference only. Returns the names changed.
-    With None, use the default spacing. A positive count sets the number of knots.
-    With zero knots, evaluate weights for each distinct distance.
-    """
-    changed, fused = _fuse_radial_conv(model, knots, r_min)
-    for conv in fused:
-        conv._load_kernels()
     return changed
 
 
-def prepare_fused_inference(model, build_reference, modal, knots, r_min, first=True):
-    names, fused = _fuse_radial_conv(model, knots, r_min)
+def prepare_fused_inference(model, build_reference, task, knots, r_min, first=True):
+    names = fuse_radial_conv(model, knots, r_min)
     if names:
-        from .inference_specialization import fold_modal
+        from .inference_specialization import fold_task
 
-        if modal is not None and model.modal_map:
-            names += fold_modal(model, modal)
+        if task is not None and model.task_map:
+            names += fold_task(model, task)
         if knots != 0 and first:
             reference = build_reference()
             reference.delete_module_by_key('force_output')
-            names += collapse_first_layer(model, reference, modal)
-        collapsed = {
-            layer.conv for layer in model.modules()
-            if isinstance(layer, FusedFirstLayer)
-        }
-        for conv in fused:
-            # a collapsed convolution runs the first-layer kernel instead
-            if conv not in collapsed:
+            names += collapse_first_layer(model, reference, task)
+        # a collapsed first convolution runs the kernel of FusedFirstLayer
+        for conv in model._modules.values():
+            if isinstance(conv, LunaTPFusedRadialConvolution):
                 conv._load_kernels()
     return names
 

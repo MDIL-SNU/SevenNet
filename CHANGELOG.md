@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 - `SEVENN_MLIAP_MEMORY_REPORT=1` reports peak Torch GPU memory. `SEVENN_CUDA_MEMORY_FRACTION` limits per-process allocation.
 
 ### Changed
+- "modal" is renamed to "task" (the multi-fidelity channel of a database) in every name: `task=` and `--task` select the task, and the config keys are `use_task`, `use_task_wise_shift`, `use_task_wise_scale`, `use_task_{node_embedding,self_inter_intro,self_inter_outro,output_block}`, `data_task` and `regularization_param: {task: ...}`. The error types are `L2_task` and `Task_cos`, the preset is `multi_task`, and `sevenn cp` takes `--get_yaml continue_task`, `--append_task_yaml` and `--original_task_name` and writes `checkpoint_task_appended.pth`. Old names in input.yaml files, checkpoints, ML-IAP potentials, `modal=` keywords and `--modal` options are still read, with a `DeprecationWarning`.
 - ASE, ML-IAP, TorchSim and ALCHEMI prepare models for inference through `sevenn.nn.inference_prepare`, with the same options and defaults.
 - ML-IAP ghost handling follows the number of MPI ranks. One rank always folds ghost atoms onto their local owners, now also on CPU, and several ranks always exchange ghost features. `--ghost_folding`, `--disable_ghost_folding`, `SEVENN_MLIAP_GHOST_FOLDING` and `SEVENN_MLIAP_FOLD_EAGER` are removed, and a `use_ghost_folding` saved in a potential is ignored.
 - A single-rank ML-IAP run that meets a ghost atom of another rank raises an error instead of switching to ghost exchange.

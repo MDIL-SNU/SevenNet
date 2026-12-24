@@ -118,7 +118,7 @@ def get_train_config():
             ('Stress', 'RMSE'),
             ('TotalLoss', 'None'),
         ],
-        'use_modality': False,
+        'use_task': False,
         'use_weight': False,
         'device': 'cpu',
         'is_ddp': False,

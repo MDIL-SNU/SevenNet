@@ -12,8 +12,9 @@ import sevenn._keys as KEY
 import sevenn.train.dataload as dataload
 import sevenn.util as util
 from sevenn.atom_graph_data import AtomGraphData
+from sevenn.scripts.backward_compatibility import reject_modal
 from sevenn.train.graph_dataset import SevenNetGraphDataset
-from sevenn.train.modal_dataset import SevenNetMultiModalDataset
+from sevenn.train.task_dataset import SevenNetMultiTaskDataset
 
 
 def write_inference_csv(output_list, out):
@@ -173,7 +174,7 @@ def inference(
     batch_size: int = 4,
     save_graph: bool = False,
     allow_unlabeled: bool = False,
-    modal: Optional[str] = None,
+    task: Optional[str] = None,
     enable_cueq: bool = False,
     enable_flash: bool = False,
     enable_oeq: bool = False,
@@ -206,6 +207,7 @@ def inference(
             at once, it will not work smoothly with data_kwargs
 
     """
+    reject_modal(data_kwargs)
     # TODO: False as default, priority?
     model = util.load_checkpoint(checkpoint).compact_for_inference().build_model(
         enable_cueq=enable_cueq,
@@ -215,12 +217,12 @@ def inference(
     )
     cutoff = model.cutoff
 
-    if modal:
-        if model.modal_map is None:
-            raise ValueError('Modality given, but model has no modal_map')
-        if modal not in model.modal_map:
-            _modals = list(model.modal_map.keys())
-            raise ValueError(f'Unknown modal {modal} (not in {_modals})')
+    if task:
+        if model.task_map is None:
+            raise ValueError('Task given, but model has no task_map')
+        if task not in model.task_map:
+            _tasks = list(model.task_map.keys())
+            raise ValueError(f'Unknown task {task} (not in {_tasks})')
 
     if isinstance(targets, str):
         targets = [targets]
@@ -269,8 +271,8 @@ def inference(
     ):
         _patch_data_info(dataset, full_file_list)  # type: ignore
 
-    if modal:
-        dataset = SevenNetMultiModalDataset({modal: dataset})  # type: ignore
+    if task:
+        dataset = SevenNetMultiTaskDataset({task: dataset})  # type: ignore
 
     loader = DataLoader(dataset, batch_size, shuffle=False)  # type: ignore
 

@@ -34,10 +34,10 @@ model:
     train_denominator: false
     train_shift_scale: false
     use_bias_in_linear: false
-    use_modal_node_embedding: false
-    use_modal_self_inter_intro: true
-    use_modal_self_inter_outro: true
-    use_modal_output_block: true
+    use_task_node_embedding: false
+    use_task_self_inter_intro: true
+    use_task_self_inter_outro: true
+    use_task_output_block: true
     readout_as_fcn: false
     self_connection_type: nequip
     interaction_type: nequip
@@ -80,7 +80,7 @@ train:
         - None
     best_metric: TotalLoss
     use_weight: false
-    use_modality: true
+    use_task: true
     continue:
         checkpoint: './checkpoint_sevennet_mf_ompa.pth'
         reset_optimizer: True
@@ -95,15 +95,15 @@ data:
     preprocess_num_cores: 1
     compute_statistics: true
 
-    use_modal_wise_shift: true
-    use_modal_wise_scale: false
+    use_task_wise_shift: true
+    use_task_wise_scale: false
 
     load_trainset_path:
-    -   data_modality: 'mpa'
+    -   data_task: 'mpa'
         file_list:
         -   file: '../data/sevenn_data/graph.pt'
 
     load_mpa_validset_path:
-      - data_modality: 'mpa'
+      - data_task: 'mpa'
         file_list:
           - file: '../data/sevenn_data/graph.pt'

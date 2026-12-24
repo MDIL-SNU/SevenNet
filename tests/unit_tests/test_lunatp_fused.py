@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 from _mliap_fixture import (
-    MODAL,
+    TASK,
     assert_efs,
     atoms_with_ghosts,
     compute_graph,
@@ -23,24 +23,24 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _fused_graph(cp, knots=0, modal=None):
+def _fused_graph(cp, knots=0, task=None):
     prepared = prepared_model(
-        cp, modal, enable_lunatp=True, fused=True,
+        cp, task, enable_lunatp=True, fused=True,
         radial_table=bool(knots), radial_knots=knots or None,
     )
-    assert prepared.prune_species
+    assert prepared.fused
     return replay_graph(prepared), prepared.fused
 
 
 @pytest.mark.parametrize('self_connection, knots', [('linear', 0), ('nequip', 4096)])
 def test_fused_mliap_cuda_graph(tmp_path, self_connection, knots):
-    modal = MODAL if knots else None
-    cp = save_checkpoint(tmp_path / 'cp.pth', self_connection, modal=bool(modal))
+    task = TASK if knots else None
+    cp = save_checkpoint(tmp_path / 'cp.pth', self_connection, task=bool(task))
     atoms = atoms_with_ghosts()
     if knots:
         atoms.symbols[:4] = 'NaClNaCl'
-    graph, names = _fused_graph(cp, knots=knots, modal=modal)
-    ref = reference(cp, modal)
+    graph, names = _fused_graph(cp, knots=knots, task=task)
+    ref = reference(cp, task)
     assert names
     for step in range(4):
         structure = moved(atoms, step)

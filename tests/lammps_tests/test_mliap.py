@@ -100,9 +100,9 @@ def mliap_potential_path(tmp_path_factory):
 
 
 @pytest.fixture(scope='module')
-def mliap_modal_potential_path(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp('mliap_modal_pt')
-    pt_path = str((tmp / 'modal.pt').resolve())
+def mliap_task_potential_path(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp('mliap_task_pt')
+    pt_path = str((tmp / 'task.pt').resolve())
 
     argv = [
         'sevenn_get_model',
@@ -191,8 +191,8 @@ def ref_7net0_calculator():
 
 
 @pytest.fixture(scope='module')
-def ref_modal_calculator():
-    return SevenNetCalculator(cp_mf_path, modal='PBE')
+def ref_task_calculator():
+    return SevenNetCalculator(cp_mf_path, task='PBE')
 
 
 def hfo2_bulk(replicate=(2, 2, 2), a=4.0):
@@ -378,22 +378,22 @@ def test_mliap(
 
 
 @pytest.mark.parametrize('system', ['bulk', 'surface'])
-def test_mliap_modal(
+def test_mliap_task(
     system,
-    mliap_modal_potential_path,
-    ref_modal_calculator,
+    mliap_task_potential_path,
+    ref_task_calculator,
     lammps_cmd,
     tmp_path
 ):
     atoms = get_system(system)
     atoms_lmp = mliap_lammps_run(
         atoms=atoms,
-        pt_path=mliap_modal_potential_path,
+        pt_path=mliap_task_potential_path,
         wd=tmp_path,
-        test_name='mliap modal',
+        test_name='mliap task',
         lammps_cmd=lammps_cmd,
     )
-    atoms.calc = ref_modal_calculator
+    atoms.calc = ref_task_calculator
     assert_atoms(atoms, atoms_lmp, atol=1e-5)
 
 

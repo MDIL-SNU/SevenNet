@@ -60,14 +60,14 @@ _ERROR_TYPES = {
         'coeff': 160.21766208,
         'vdim': 6,
     },
-    'L2_modal': {
-        'name': 'L2_modal',
+    'L2_task': {
+        'name': 'L2_task',
         'ref_key': None,
         'pred_key': None,
         'unit': None,
     },
-    'Modal_cos': {
-        'name': 'Modal_cos',
+    'Task_cos': {
+        'name': 'Task_cos',
         'ref_key': None,
         'pred_key': None,
         'unit': None,
@@ -320,9 +320,9 @@ class L2RegLogError(LossError):
         self.value.update(loss)  # type: ignore
 
 
-class ModalWeightCosine(ErrorMetric):
+class TaskWeightCosine(ErrorMetric):
     """
-    Cosine similarity between modal weight views.
+    Cosine similarity between task weight views.
     This is an indicator, not a loss.
     """
 
@@ -516,17 +516,17 @@ class ErrorRecorder:
                     )
                 )
                 continue
-            elif err_type == 'Modal_cos':  # special case
-                metric_cls = ModalWeightCosine
+            elif err_type == 'Task_cos':  # special case
+                metric_cls = TaskWeightCosine
                 metric_kwargs['loss_def'], _ = _get_loss_function_from_name(
-                    loss_functions, 'L2_modal'
+                    loss_functions, 'L2_task'
                 )
                 metric_kwargs.pop('unit', None)
                 err_metrics.append(metric_cls(**metric_kwargs))
                 continue
-            elif err_type == 'L2_modal':  # special case
+            elif err_type == 'L2_task':  # special case
                 metric_kwargs['loss_def'], _ = _get_loss_function_from_name(
-                    loss_functions, 'L2_modal'
+                    loss_functions, 'L2_task'
                 )
                 metric_kwargs.pop('unit', None)
                 metric_kwargs['name'] += f'_{metric_name}'

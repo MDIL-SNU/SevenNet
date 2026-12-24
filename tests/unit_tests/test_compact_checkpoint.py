@@ -1,6 +1,6 @@
 import torch
 from _mliap_fixture import (
-    MODAL,
+    TASK,
     assert_efs,
     atoms_with_ghosts,
     evaluate,
@@ -13,7 +13,7 @@ import sevenn
 import sevenn._keys as KEY
 from sevenn.calculator import SevenNetCalculator
 from sevenn.model_build import build_E3_equivariant_model
-from sevenn.nn.inference_specialization import fold_modal, prune_self_connection
+from sevenn.nn.inference_specialization import fold_task, prune_self_connection
 from sevenn.util import chemical_species_preprocess, load_checkpoint
 
 
@@ -51,14 +51,14 @@ def test_compact_inference_checkpoint(tmp_path):
         )
 
 
-def test_species_and_modal_specialization_without_lunatp(tmp_path):
+def test_species_and_task_specialization_without_lunatp(tmp_path):
     path = save_checkpoint(
-        tmp_path / 'original.pth', modal=True, use_bias_in_linear=True
+        tmp_path / 'original.pth', task=True, use_bias_in_linear=True
     )
-    original = reference(path, MODAL)
+    original = reference(path, TASK)
     model = load_checkpoint(path).build_model()
-    assert fold_modal(model, MODAL)
-    specialized = SevenNetCalculator(model, device='cpu', modal=MODAL)
+    assert fold_task(model, TASK)
+    specialized = SevenNetCalculator(model, device='cpu', task=TASK)
     atoms = atoms_with_ghosts()
     for numbers in ({8, 11, 17}, {1, 8, 11, 17}):
         columns = [model.type_map[z] for z in numbers]
