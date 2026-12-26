@@ -21,7 +21,7 @@ SevenNet (Scalable EquiVariance-Enabled Neural Network) is a graph neural networ
 
 Installation
 ============
-Ensure that your environment uses **Python >= 3.10** and **PyTorch >= 2.0.0** (see https://pytorch.org/get-started/locally/)
+Ensure that your environment uses **Python >= 3.10** and **PyTorch >= 2.0.0, < 2.16** (see https://pytorch.org/get-started/locally/)
 Then install SevenNet via:
 
 .. code-block:: bash

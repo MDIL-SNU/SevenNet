@@ -33,9 +33,9 @@ jobs:
 
       - name: Install dependencies
         run: |
-          uv pip install torch --index-url https://download.pytorch.org/whl/cpu --system
+          uv pip install "torch<2.16" --index-url https://download.pytorch.org/whl/cpu --system
           if [ "${{ matrix.python-version }}" = "3.13" ]; then
-            uv pip install -e ".[test,torch-sim-atomistic]" "numpy>=2" --system
+            uv pip install -e ".[test,torchsim]" "numpy>=2" --system
           else
             uv pip install -e ".[test]" --system
           fi
