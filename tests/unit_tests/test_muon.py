@@ -172,8 +172,8 @@ def test_step_matches_per_block_reference(cf, device, cuda_graph):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='cuda not available')
 def test_cuda_graph_is_bitwise_equal_and_survives_load_state_dict():
     m1, m2 = _models({**_linear, **_task}, 'cuda', 2)
-    o1 = MuonWithAuxAdam.from_model(m1, **_hyper)
-    o2 = MuonWithAuxAdam.from_model(m2, cuda_graph=True, **_hyper)
+    o1 = MuonWithAuxAdam.from_model(m1, cuda_graph=False, **_hyper)
+    o2 = MuonWithAuxAdam.from_model(m2, **_hyper)  # the default
     for step in range(8):
         if step == 4:  # resume each from the other's state
             sd1, sd2 = copy.deepcopy(o1.state_dict()), copy.deepcopy(o2.state_dict())

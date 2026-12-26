@@ -121,18 +121,18 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
     Replicated-DDP Muon with an auxiliary Adam parameter group.
 
     Newton-Schulz runs once per distinct (matrix shape, Muon scale) on the
-    stacked blocks of all parameters. cuda_graph=True replays the learning-rate
+    stacked blocks of all parameters. cuda_graph (default) replays the learning-rate
     independent part (momentum, Newton-Schulz) from a CUDA graph.
     """
 
     @classmethod
     def from_model(
-        cls, model: torch.nn.Module, cuda_graph: bool = False, **kwargs
+        cls, model: torch.nn.Module, cuda_graph: bool = True, **kwargs
     ) -> 'MuonWithAuxAdam':
         return cls(build_muon_param_groups(model, **kwargs), cuda_graph=cuda_graph)
 
     def __init__(
-        self, params: Iterable[Dict[str, Any]], cuda_graph: bool = False
+        self, params: Iterable[Dict[str, Any]], cuda_graph: bool = True
     ) -> None:
         groups = list(params)
         if not groups:
