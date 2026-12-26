@@ -20,6 +20,7 @@ from torch.autograd import forward_ad
 import sevenn._keys as KEY
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN, AtomGraphDataType
 
+from . import kernels
 from .inference_specialization import prune_self_connection
 from .linear import IrrepsLinear
 from .lunatp_helper import LunaTPSharedGraphConvolution, prepare_graph
@@ -155,6 +156,14 @@ def forward_source(op, hermite: bool = False, tune=None) -> str:
         )
         if 'weight_edge[' in src:
             raise RuntimeError('LunaTP source patch: unknown weight read')
+        # sweep all atoms per channel tile: its table rows stay in the L2 cache
+        src = _sub(
+            r'const Index node_rank = task_id / GEN_NUM_FORWARD_EXECS;\s*'
+            r'const int tile = task_id % GEN_NUM_FORWARD_EXECS;',
+            'const int tile = int(task_id / num_nodes); '
+            'const Index node_rank = task_id - Index(tile) * num_nodes;',
+            src, count=src.count('task_id / GEN_NUM_FORWARD_EXECS'),
+        )
         src = _CUBIC + src
     return src
 
@@ -318,30 +327,104 @@ def backward_source(op, hermite: bool = False, tune=None):
         )
         if 'grad_weight + wb' in src or re.search(r'[^(]weight \+ wb', src):
             raise RuntimeError('LunaTP source patch: table weight reads')
+        src = _sub(
+            r'const Index segment = segment_order\[blockIdx\.x / TILES\];\s*'
+            r'const int tile = blockIdx\.x % TILES;',
+            'const Index segments_ = gridDim.x / TILES; '
+            'const int tile = int(blockIdx.x / segments_); '
+            'const Index segment = '
+            'segment_order[blockIdx.x - Index(tile) * segments_];',
+            src, count=1,
+        )
         src = _CUBIC + src
-    return (src, *flags)
+    segmented, parts, vectorized, zero_x, zero_y = flags
+    gy_words = parts * int(op.in2_dim)  # gy_partial floats per edge
+    if zero_y:
+        src, gy_words = _narrow_gy_partials(src, int(op.in2_dim))
+        zero_y = False
+    return src, segmented, parts, vectorized, zero_x, zero_y, gy_words
 
 
-def _load_cuda(name: str, source: str, *, fast_math=False):
+def _narrow_gy_partials(src: str, y_dim: int):
+    # a part keeps dE/dy only for the Y columns its group writes
+    store = re.compile(
+        r'const int part = (\d+) \+ tile \* \(blockDim\.x / 32\) \+ warp;'
+        r'(\s*)gy_partial\[\(int64_t\(part\) \* edges \+ e\) \* Y_DIM \+ '
+        r'(\d+)\] = (sy\d+);'
+    )
+    columns = {}
+    for m in store.finditer(src):
+        columns.setdefault(int(m.group(1)), set()).add(int(m.group(3)))
+    total = re.search(r'constexpr int PARTS = (\d+);', src)
+    if not columns or total is None:
+        raise RuntimeError('LunaTP source patch: gy partial stores')
+    bases = sorted(columns) + [int(total.group(1))]
+    layout, words = {}, 0  # base: (parts, first column, width, offset)
+    for base, end in zip(bases, bases[1:]):
+        cols = sorted(columns[base])
+        if cols != list(range(cols[0], cols[-1] + 1)):
+            raise RuntimeError('LunaTP source patch: gy partial columns')
+        layout[base] = (end - base, cols[0], len(cols), words)
+        words += (end - base) * len(cols)
+
+    def narrow(m):
+        base = int(m.group(1))
+        _, y0, width, offset = layout[base]
+        return (
+            f'const int part = {base} + tile * (blockDim.x / 32) + warp;'
+            f'{m.group(2)}gy_partial[int64_t(edges) * {offset} + '
+            f'(int64_t(part - {base}) * edges + e) * {width} + '
+            f'{int(m.group(3)) - y0}] = {m.group(4)};'
+        )
+
+    src = store.sub(narrow, src)
+    reduce = [
+        (
+            'const int64_t e_ = index / Y_DIM; '
+            'const int col_ = int(index - e_ * Y_DIM);'
+        ),
+        'float value = 0.0f;',
+    ]
+    for base, (count, y0, width, offset) in layout.items():
+        reduce.append(
+            f'if (col_ >= {y0} && col_ < {y0 + width}) '
+            f'for (int q = 0; q < {count}; ++q) value += gy_partial['
+            f'int64_t(edges) * {offset} + (int64_t(q) * edges + e_) * {width} '
+            f'+ col_ - {y0}];'
+        )
+    src = _sub(
+        r'float value = 0\.0f?;\s*for \(int p = 0; p < PARTS; \+\+p\)\s*'
+        r'value \+= gy_partial\[int64_t\(p\) \* edges \* Y_DIM \+ index\];',
+        '\n        '.join(reduce), src, count=1,
+    )
+    if re.search(r'gy_partial\[\(int64_t\(part\)|gy_partial \+', src):
+        raise RuntimeError('LunaTP source patch: gy partial stores')
+    return src, words
+
+
+def _cuda_spec(name: str, source: str, *, fast_math=False) -> kernels.KernelSpec:
     from LunaEquivariance.utils.extension import BINDING_CFLAGS
-    from LunaEquivariance.utils.jit import load_extension
 
     source = source.replace(
         '#include <torch/extension.h>',
         '#include <torch/types.h>\n#include <torch/csrc/utils/pybind.h>',
     )
-    flags = ['-O3', *BINDING_CFLAGS]
-    return load_extension(
-        name, cuda_sources=source, extra_cflags=flags,
-        extra_cuda_cflags=flags + (['--use_fast_math'] if fast_math else []),
-        no_implicit_headers=True,
+    flags = ('-O3', *BINDING_CFLAGS)
+    return kernels.KernelSpec(
+        name, cuda_source=source, cflags=flags,
+        cuda_cflags=flags + (('--use_fast_math',) if fast_math else ()),
     )
+
+
+def _load_cuda(name: str, source: str, *, fast_math=False, setup=None):
+    return kernels.load(_cuda_spec(name, source, fast_math=fast_math), setup)
 
 
 def _load_fused_conv(op, stage, hermite, *, wide=False):
     from LunaEquivariance.utils.indexing import name_cuda_kernels
     from LunaEquivariance.utils.streams import (
         bind_stream_pool_source,
+        get_stream_pool,
         install_stream_pool,
     )
 
@@ -365,8 +448,9 @@ def _load_fused_conv(op, stage, hermite, *, wide=False):
         'using WeightIndex = uint32_t;\n'
         + source
     )
-    ext = _load_cuda(name, source, fast_math=True)
-    install_stream_pool(ext)
+    if '.def("set_stream_pool"' in source or '"_Streams"' in source:
+        kernels.declare(get_stream_pool())
+    ext = _load_cuda(name, source, fast_math=True, setup=install_stream_pool)
     return ext, flags
 
 
@@ -551,17 +635,16 @@ def _index_order(graph):
         return cached
     tables = graph._tables[('uvu', 32)]
     seg = tables.source_segments
+
+    def arange(t):
+        return torch.arange(t.numel(), device=t.device, dtype=t.dtype)
+
     out = dataclasses.replace(
         tables,
-        node_order=torch.arange(
-            tables.node_order.numel(), device=tables.node_order.device,
-            dtype=tables.node_order.dtype,
-        ),
-        source_segments=dataclasses.replace(
-            seg, order=torch.arange(
-                seg.order.numel(), device=seg.order.device, dtype=seg.order.dtype
-            ),
-        ),
+        node_order=arange(tables.node_order),
+        # the backward without source segments (layer 0) takes this order
+        source_node_order=arange(tables.source_node_order),
+        source_segments=dataclasses.replace(seg, order=arange(seg.order)),
     )
     graph._tables[_INDEX_ORDER_KEY] = out
     return out
@@ -620,7 +703,7 @@ class _FusedConv(torch.autograd.Function):
         op = mod.convolution.tp_conv.op
         n_edge = y.shape[0]
         ext = ctx.bwd_ext
-        segmented, partials, _, zero_x, zero_y = ctx.bwd_flags
+        segmented, partials, _, zero_x, zero_y, gy_words = ctx.bwd_flags
         go = go.contiguous()
         if segmented:
             seg = g.source_segments
@@ -640,7 +723,7 @@ class _FusedConv(torch.autograd.Function):
                 gx.zero_()
         zero_y = zero_y or mod.zero_padding_grad
         gy_partial = (torch.zeros if zero_y else torch.empty)(
-            (partials, n_edge, op.in2_dim), device=x.device, dtype=x.dtype
+            gy_words * n_edge, device=x.device, dtype=x.dtype
         )
         gr_partial = x.new_zeros((partials, n_edge))
         n_rows = wbuf.shape[0] // 2
@@ -716,8 +799,10 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
                 'rad_table',
                 _with_padding_row(table).to(ref.device, ref.dtype).contiguous(),
             )
+        self._compact_kernels = self._wide_kernels = None
+
+    def _load_kernels(self) -> None:
         self._compact_kernels = self._kernels()
-        self._wide_kernels = None
 
     def _kernels(self, *, wide=False):
         op = self.convolution.tp_conv.op
@@ -823,7 +908,7 @@ class LunaTPFusedRadialConvolution(LunaTPSharedGraphConvolution):
         if order is not None:
             y, r, rid = y[order], r[order], rid[order]
         num_outputs = x.shape[0]
-        if self.index_order and not self.convolution.tp_conv.op.forward_degree_tiers:
+        if self.index_order:
             tables = _index_order(graph)
             num_outputs = data.get(KEY.MLIAP_OWNED_OUTPUT, num_outputs)
         data[self.key_x] = _FusedConv.apply(
@@ -1146,7 +1231,7 @@ class FusedFirstLayer(nn.Module):
 
 
 def collapse_first_layer(
-    model: nn.Module, reference: nn.Module, modal: str | None = None
+    model: nn.Module, reference: nn.Module, task: str | None = None
 ) -> list[str]:
     """Fuse the first convolution with its adjacent linears in a tabulated model.
 
@@ -1180,8 +1265,8 @@ def collapse_first_layer(
     reference = _copy_cpu_double(reference)
     reference.set_is_batch_data(False)
     reference.eval()
-    if modal is not None:
-        reference.prepare_modal_deploy(modal)
+    if task is not None:
+        reference.prepare_task_deploy(task)
     first = FusedFirstLayer(conv, reference, trio)
     model._modules[trio[0]] = nn.Identity()
     model._modules[trio[1]] = first
@@ -1237,22 +1322,32 @@ def fuse_radial_conv(
     return changed
 
 
-def prepare_fused_inference(
-    model, build_reference, modal, knots, r_min, first=True, *, config=None,
-):
-    names = fuse_radial_conv(model, knots=knots, r_min=r_min)
+def prepare_fused_inference(model, build_reference, task, knots, r_min, first=True):
+    names = fuse_radial_conv(model, knots, r_min)
     if names:
-        from .inference_specialization import fold_modal
+        from .inference_specialization import fold_task
 
-        if config is not None:
-            model._lunatp_precompile_config = config
-        if modal is not None and model.modal_map:
-            names += fold_modal(model, modal)
+        if task is not None and model.task_map:
+            names += fold_task(model, task)
         if knots != 0 and first:
             reference = build_reference()
             reference.delete_module_by_key('force_output')
-            names += collapse_first_layer(model, reference, modal)
+            names += collapse_first_layer(model, reference, task)
+        # a collapsed first convolution runs the kernel of FusedFirstLayer
+        for conv in model._modules.values():
+            if isinstance(conv, LunaTPFusedRadialConvolution):
+                conv._load_kernels()
     return names
+
+
+def request_wide_kernels(model: nn.Module) -> None:
+    """Request the fused kernels with 64-bit offsets, loaded on demand otherwise."""
+    for module in model.modules():
+        if (
+            isinstance(module, LunaTPFusedRadialConvolution)
+            and module._compact_kernels is not None
+        ):
+            module._kernels(wide=True)
 
 
 def specialize_fused_species(model: nn.Module, columns: Sequence[int]) -> list[str]:

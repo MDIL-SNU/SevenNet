@@ -39,10 +39,10 @@ ATOM_TYPE: Final[str] = 'atom_type'  # (N) one-hot index of nodes
 NODE_FEATURE: Final[str] = 'x'  # (N, ?) PyG
 NODE_FEATURE_GHOST: Final[str] = 'x_ghost'
 NODE_ATTR: Final[str] = 'node_attr'  # (N, N_species) from one_hot
-MODAL_ATTR: Final[str] = (
-    'modal_attr'  # (1, N_modalities) for handling multi-modal
+TASK_ATTR: Final[str] = (
+    'task_attr'  # (1, N_tasks) for handling multi-task
 )
-MODAL_TYPE: Final[str] = 'modal_type'  # (1) one-hot index of modal
+TASK_TYPE: Final[str] = 'task_type'  # (1) one-hot index of task
 EDGE_ATTR: Final[str] = 'edge_attr'  # (from spherical harmonics)
 EDGE_EMBEDDING: Final[str] = 'edge_embedding'  # (from edge embedding)
 
@@ -75,8 +75,8 @@ NUM_GHOSTS: Final[str] = 'num_ghosts'
 NLOCAL: Final[str] = 'nlocal'  # only for lammps parallel, must be on cpu
 USER_LABEL: Final[str] = 'user_label'
 DATA_WEIGHT: Final[str] = 'data_weight'  # weight for given data
-DATA_MODALITY: Final[str] = (
-    'data_modality'  # modality of given data. e.g. PBE and SCAN
+DATA_TASK: Final[str] = (
+    'data_task'  # task of given data. e.g. PBE and SCAN
 )
 BATCH: Final[str] = 'batch'
 
@@ -143,8 +143,8 @@ RESET_SCHEDULER = 'reset_scheduler'
 RESET_EPOCH = 'reset_epoch'
 RESET_DATA_PROGRESS = 'reset_data_progress'
 USE_STATISTIC_VALUES_OF_CHECKPOINT = 'use_statistic_values_of_checkpoint'
-USE_STATISTIC_VALUES_FOR_CP_MODAL_ONLY = (
-    'use_statistic_values_for_cp_modal_only'
+USE_STATISTIC_VALUES_FOR_CP_TASK_ONLY = (
+    'use_statistic_values_for_cp_task_only'
 )
 OPT_PARAMS = 'opt_params'  # reEWC: reference (optimal) params pickle
 FISHER = 'fisher_information'  # reEWC: precomputed Fisher information pickle
@@ -170,8 +170,8 @@ CURRENT_DATA_IDX = 'current_data_index'
 NUMPY_RNG_STATE = 'numpy_rng_state'
 
 USE_WEIGHT = 'use_weight'
-USE_MODALITY = 'use_modality'
-DEFAULT_MODAL = 'default_modal'
+USE_TASK = 'use_task'
+DEFAULT_TASK = 'default_task'
 
 
 # ==================================================#
@@ -182,12 +182,12 @@ DEFAULT_MODAL = 'default_modal'
 MODEL_TYPE = '_model_type'
 CUTOFF = 'cutoff'
 CHEMICAL_SPECIES = 'chemical_species'
-MODAL_LIST = 'modal_list'
+TASK_LIST = 'task_list'
 CHEMICAL_SPECIES_BY_ATOMIC_NUMBER = '_chemical_species_by_atomic_number'
 NUM_SPECIES = '_number_of_species'
-NUM_MODALITIES = '_number_of_modalities'
+NUM_TASKS = '_number_of_tasks'
 TYPE_MAP = '_type_map'
-MODAL_MAP = '_modal_map'
+TASK_MAP = '_task_map'
 
 # ~~ E3 equivariant model build configuration keys ~~ #
 # see model_build default_config for type
@@ -218,10 +218,10 @@ CUTOFF_FUNCTION_NAME = 'cutoff_function_name'
 
 USE_BIAS_IN_LINEAR = 'use_bias_in_linear'
 
-USE_MODAL_NODE_EMBEDDING = 'use_modal_node_embedding'
-USE_MODAL_SELF_INTER_INTRO = 'use_modal_self_inter_intro'
-USE_MODAL_SELF_INTER_OUTRO = 'use_modal_self_inter_outro'
-USE_MODAL_OUTPUT_BLOCK = 'use_modal_output_block'
+USE_TASK_NODE_EMBEDDING = 'use_task_node_embedding'
+USE_TASK_SELF_INTER_INTRO = 'use_task_self_inter_intro'
+USE_TASK_SELF_INTER_OUTRO = 'use_task_self_inter_outro'
+USE_TASK_OUTPUT_BLOCK = 'use_task_output_block'
 
 READOUT_AS_FCN = 'readout_as_fcn'
 READOUT_FCN_HIDDEN_NEURONS = 'readout_fcn_hidden_neurons'
@@ -232,10 +232,11 @@ CONV_DENOMINATOR = 'conv_denominator'
 SHIFT = 'shift'
 SCALE = 'scale'
 LOADER_KWARGS = 'loader_kwargs'
+VALID_LOADER_KWARGS = 'valid_loader_kwargs'
 
 USE_SPECIES_WISE_SHIFT_SCALE = 'use_species_wise_shift_scale'
-USE_MODAL_WISE_SHIFT = 'use_modal_wise_shift'
-USE_MODAL_WISE_SCALE = 'use_modal_wise_scale'
+USE_TASK_WISE_SHIFT = 'use_task_wise_shift'
+USE_TASK_WISE_SCALE = 'use_task_wise_scale'
 
 TRAIN_SHIFT_SCALE = 'train_shift_scale'
 TRAIN_SHIFT = 'train_shift'

@@ -28,10 +28,10 @@ def validate_reewc_config(config: Dict[str, Any]) -> None:
         raise NotImplementedError(
             'reEWC rehearsal supports dataset_type="graph" only'
         )
-    if (rehearsal or ewc_active) and config.get(KEY.USE_MODALITY, False):
+    if (rehearsal or ewc_active) and config.get(KEY.USE_TASK, False):
         raise ValueError(
-            'reEWC (rehearsal/EWC) supports single-modal models only; '
-            'multifidelity/modal models are not supported'
+            'reEWC (rehearsal/EWC) supports single-task models only; '
+            'multifidelity/multi-task models are not supported'
         )
 
 

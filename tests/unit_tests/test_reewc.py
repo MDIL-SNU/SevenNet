@@ -352,13 +352,13 @@ def test_train_v2_memory_path_requires_rehearsal(tmp_path):
         train_v2(cfg, str(tmp_path))
 
 
-def test_train_v2_single_modal_guard(tmp_path):
+def test_train_v2_single_task_guard(tmp_path):
     from sevenn.scripts.train import train_v2
 
     cfg = {
         'rehearsal': True,
         'is_ddp': False,
-        'use_modality': True,
+        'use_task': True,
         'load_memory_path': ['/nonexistent.sevenn_data'],
         'continue': {'checkpoint': False},
     }

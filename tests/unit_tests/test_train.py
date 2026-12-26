@@ -118,7 +118,7 @@ def get_train_config():
             ('Stress', 'RMSE'),
             ('TotalLoss', 'None'),
         ],
-        'use_modality': False,
+        'use_task': False,
         'use_weight': False,
         'device': 'cpu',
         'is_ddp': False,
@@ -315,6 +315,14 @@ def test_run_one_epoch(HfO2_loader):
         assert np.allclose(float(ret2[k]), float(ref2[k]))
 
 
+def test_clipping_is_printed_for_every_step(HfO2_loader, capsys):
+    trainer_args, _, _ = Trainer.args_from_checkpoint(cp_0_path)
+    trainer = Trainer(**trainer_args, grad_clip_norm_th=1e-6, device='cpu')
+    batch = next(iter(HfO2_loader))
+    trainer.run_one_epoch([batch.clone() for _ in range(40)], is_train=True)
+    assert capsys.readouterr().out.count('[Clipping]') == 40
+
+
 def test_muon_optimizer(HfO2_loader, tmp_path):
     from sevenn import __version__
     from sevenn.model_build import build_E3_equivariant_model
@@ -390,6 +398,29 @@ def test_processing_epoch_v2(HfO2_loader, tmp_path):
     assert lasts[0] == '12'
     assert lasts[1] == '0.000980'  # lr
     assert lasts[-2] == '0.087873'  # myset Force MAE
+
+
+@pytest.mark.parametrize('rank', [0, 4])
+def test_only_global_rank_0_writes_checkpoints(rank, tmp_path, monkeypatch):
+    import sevenn.train.trainer as trainer_module
+
+    class DDP(torch.nn.Module):
+        def __init__(self, module):
+            super().__init__()
+            self.module = module
+
+    monkeypatch.setenv('LOCAL_RANK', '0')  # the first process of its node
+    monkeypatch.setattr(trainer_module.dist, 'get_rank', lambda: rank)
+    monkeypatch.setattr(trainer_module.dist, 'barrier', lambda: None)
+    monkeypatch.setattr(trainer_module, 'DDP', DDP)
+
+    trainer_args, _, _ = Trainer.args_from_checkpoint(cp_0_path)
+    trainer = Trainer(
+        **trainer_args, device='cpu', distributed=True, distributed_backend='mpi'
+    )
+    assert trainer.rank == rank
+    trainer.write_checkpoint(str(tmp_path / 'cp.pth'))
+    assert (tmp_path / 'cp.pth').is_file() == (rank == 0)
 
 
 def test_data_weight(graph_dataset_path, tmp_path):

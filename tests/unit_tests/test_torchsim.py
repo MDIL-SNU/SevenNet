@@ -41,7 +41,7 @@ from sevenn.torchsim import SevenNetModel
 
 # Test configuration
 model_name = 'sevennet-mf-ompa'
-modal_name = 'mpa'
+task_name = 'mpa'
 DTYPE = torch.float32
 DEVICE = torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
 
@@ -60,7 +60,7 @@ def sevenn_model(pretrained_sevenn_model: AtomGraphSequential) -> SevenNetModel:
     """Create a SevenNetModel wrapper for the pretrained model."""
     return SevenNetModel(
         model=pretrained_sevenn_model,
-        modal=modal_name,
+        task=task_name,
         device=DEVICE,
         dtype=DTYPE,
         radial_table=False,
@@ -73,7 +73,7 @@ def sevenn_calculator() -> SevenNetCalculator:
     # Match the eager radial MLP used by SevenNetModel.
     return SevenNetCalculator(
         model_name,
-        modal=modal_name,
+        task=task_name,
         device=str(DEVICE),
         radial_table=False,
         cuda_graph=False,
@@ -85,7 +85,7 @@ def test_sevenn_model_output_validation(
     pretrained_sevenn_model: AtomGraphSequential,
 ) -> None:
     """Validate the interface with its default radial table enabled."""
-    model = SevenNetModel(pretrained_sevenn_model, modal=modal_name, device=DEVICE)
+    model = SevenNetModel(pretrained_sevenn_model, task=task_name, device=DEVICE)
     assert any(isinstance(module, RadialTable) for module in model.modules())
     validate_model_outputs(model, DEVICE, DTYPE)
 
@@ -101,7 +101,7 @@ def test_sevenn_model_dtype_validation(
     ):
         _ = SevenNetModel(
             model=pretrained_sevenn_model,
-            modal=modal_name,
+            task=task_name,
             device=DEVICE,
             dtype=torch.float64,
         )

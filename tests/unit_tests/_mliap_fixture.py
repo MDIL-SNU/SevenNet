@@ -7,9 +7,10 @@ from test_model import cutoff, get_model_config
 import sevenn
 from sevenn.calculator import SevenNetCalculator
 from sevenn.model_build import build_E3_equivariant_model
-from sevenn.util import chemical_species_preprocess, model_from_checkpoint
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
+from sevenn.util import chemical_species_preprocess
 
-MODAL = 'mpa'
+TASK = 'mpa'
 
 
 def atoms_with_ghosts():
@@ -20,24 +21,24 @@ def atoms_with_ghosts():
     return atoms
 
 
-def save_checkpoint(path, self_connection='nequip', modal=False, **model_options):
+def save_checkpoint(path, self_connection='nequip', task=False, **model_options):
     config = get_model_config()
     config.update(
         chemical_species_preprocess(['H', 'O', 'Na', 'Cl']),
         version=sevenn.__version__,
         self_connection_type=self_connection,
     )
-    if modal:
+    if task:
         config.update(
-            use_modality=True,
-            _number_of_modalities=2,
-            _modal_map={'pbe': 0, MODAL: 1},
-            use_modal_node_embedding=False,
-            use_modal_self_inter_intro=True,
-            use_modal_self_inter_outro=True,
-            use_modal_output_block=True,
-            use_modal_wise_shift=False,
-            use_modal_wise_scale=False,
+            use_task=True,
+            _number_of_tasks=2,
+            _task_map={'pbe': 0, TASK: 1},
+            use_task_node_embedding=False,
+            use_task_self_inter_intro=True,
+            use_task_self_inter_outro=True,
+            use_task_output_block=True,
+            use_task_wise_shift=False,
+            use_task_wise_scale=False,
         )
     config.update(model_options)
     with torch.random.fork_rng(devices=[]):
@@ -47,9 +48,9 @@ def save_checkpoint(path, self_connection='nequip', modal=False, **model_options
     return path
 
 
-def reference(path, modal=None):
+def reference(path, task=None):
     return SevenNetCalculator(
-        str(path), device='cpu', modal=modal, radial_table=False,
+        str(path), device='cpu', task=task, radial_table=False,
     )
 
 
@@ -64,11 +65,19 @@ def assert_efs(actual, expected):
         np.testing.assert_allclose(value, ref, rtol=1e-5, atol=atol)
 
 
-def graph_model(path, enable_lunatp=False):
-    model, _ = model_from_checkpoint(str(path), enable_lunatp=enable_lunatp)
-    model.set_is_batch_data(False)
-    model.delete_module_by_key('force_output')
-    return model.requires_grad_(False).cuda().eval()
+def prepared_model(path, task=None, **options):
+    options = {'fused': False, 'radial_table': False, **options}
+    return prepare_inference(
+        str(path), InferenceOptions(task=task, **options), 'cuda',
+        force_output=False,
+    )
+
+
+def replay_graph(prepared):
+    from sevenn.nn._mliap_cuda_graph import MLIAPCudaGraph
+    from sevenn.nn._mliap_ghost_folding import GhostFolding
+
+    return MLIAPCudaGraph(prepared, GhostFolding(prepared.device))
 
 
 def compute_graph(graph, atoms, index_dtype=np.int32):
@@ -112,6 +121,9 @@ class FakeLmpData:
 
     def update_pair_forces_gpu(self, pair_forces):
         self.pair_forces = pair_forces[:self.npairs].detach().cpu().numpy()
+
+    def update_pair_forces(self, pair_forces):
+        self.pair_forces = np.asarray(pair_forces)[:self.npairs]
 
     def efs(self, atoms):
         i, j = self.pair_i, self.pair_j.astype(np.int64)

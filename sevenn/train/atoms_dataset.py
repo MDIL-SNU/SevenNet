@@ -32,7 +32,7 @@ class SevenNetAtomsDataset(torch.utils.data.Dataset):
                ASE readable (with proper extension), structure_list, .sevenn_data,
                dict containing file_list (see dict_reader of train/dataload.py)
         info_dict_copy_keys: patch these keys from KEY.INFO to graph when accessing.
-            default is KEY.DATA_WEIGHT and KEY.DATA_MODALITY, which may accessed
+            default is KEY.DATA_WEIGHT and KEY.DATA_TASK, which may accessed
             while training.
         **process_kwargs: keyword arguments that will be passed into ase.io.read
     """

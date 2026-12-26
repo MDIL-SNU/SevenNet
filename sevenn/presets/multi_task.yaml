@@ -30,10 +30,10 @@ model:
     # Following are used to specify which part of the model would utilize fidelity-dependent parameters for multi-fidelity training.
     # For detailed architecture, please refer to https://arxiv.org/abs/2409.07947
     # Parts using fidelity-dependent weights are indicated as `Modified linear` layers in Figure 1.
-    use_modal_node_embedding: False    # If true, use modified linear layer in atom-type embedding layer.
-    use_modal_self_inter_intro: True   # If true, use modified linear layers in self-interaction block before the convolution in the interaction blocks.
-    use_modal_self_inter_outro: True   # If true, use modified linear layers in self-interaction block after the convolution in the interaction blocks.
-    use_modal_output_block: True       # If true, use modified linear layer in the output block.
+    use_task_node_embedding: False    # If true, use modified linear layer in atom-type embedding layer.
+    use_task_self_inter_intro: True   # If true, use modified linear layers in self-interaction block before the convolution in the interaction blocks.
+    use_task_self_inter_outro: True   # If true, use modified linear layers in self-interaction block after the convolution in the interaction blocks.
+    use_task_output_block: True       # If true, use modified linear layer in the output block.
 train:
     train_shuffle: True
     random_seed: 777
@@ -66,7 +66,7 @@ train:
         - ['TotalLoss', 'None']
 
     per_epoch: 10
-    use_modality: True
+    use_task: True
     use_weight: True
 
 data:
@@ -74,12 +74,12 @@ data:
     shift: 'elemwise_reference_energies'
     scale: 'force_rms'
 
-    use_modal_wise_shift: True    # If true, use different atomic energy shift for each database
-    use_modal_wise_scale: False   # If true, use different atomic energy scale for each database
+    use_task_wise_shift: True    # If true, use different atomic energy shift for each database
+    use_task_wise_scale: False   # If true, use different atomic energy scale for each database
 
     load_trainset_path:
 
-      - data_modality: pbe  # Name of database
+      - data_task: pbe  # Name of database
         file_list:
           - file: "path to pbe dataset"  # ASE readable or .pt file (graph.pt)
         data_weight:
@@ -87,7 +87,7 @@ data:
             force: 0.1   # This weight would be additionally multiplied to `force_loss_weight` for this database
             stress: 1.0  # This weight would be additionally multiplied to `stress_loss_weight` for this database
 
-      - data_modality: scan
+      - data_task: scan
         file_list:
           - file: "path to scan dataset"
         data_weight:
@@ -96,11 +96,11 @@ data:
             stress: 1.0
 
     load_pbe_validset_path:   # any name starts with 'load' and ends with 'set_path'
-      - data_modality: pbe   # modality must be given for mm valid set
+      - data_task: pbe   # task must be given for mm valid set
         file_list:
           - file: "path to pbe validset"
 
     load_scan_validset_path:
-      - data_modality: scan
+      - data_task: scan
         file_list:
           - file: "path to scan validset"

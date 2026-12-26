@@ -1,6 +1,6 @@
 # Example input.yaml for forgetting-prevented fine-tuning (reEWC).
 # Replay and EWC are independent; keep one block, both, or neither.
-# reEWC is for single-modal models (e.g. SevenNet-0, SevenNet-Nano).
+# reEWC is for single-task models (e.g. SevenNet-0, SevenNet-Nano).
 
 model:  # keep consistent with the checkpoint being fine-tuned
     chemical_species: 'Auto'

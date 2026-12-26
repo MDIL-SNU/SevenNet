@@ -28,6 +28,8 @@ from sevenn.atom_graph_data import AtomGraphData
 
 from .dataset import AtomGraphDataset
 
+ASELMDB_EXTENSIONS = ('.aselmdb', '.lmdb')
+
 
 def _graph_build_matscipy(cutoff: float, pbc, cell, pos):
     pbc_x = pbc[0]
@@ -357,9 +359,16 @@ def ase_reader(
     **kwargs,
 ) -> List[ase.Atoms]:
     """
-    Wrapper of ase.io.read
+    Wrapper of ase.io.read, which also reads .aselmdb and .lmdb files
     """
-    atoms_list = ase.io.read(filename, index=index, **kwargs)
+    if str(filename).endswith(ASELMDB_EXTENSIONS):
+        from .aselmdb_dataset import LMDBDatabase
+
+        with LMDBDatabase(filename, readonly=True, **kwargs) as db:
+            ids = np.atleast_1d(db.ids[string2index(str(index))])
+            atoms_list = [db._get_row(int(i)).toatoms() for i in ids]
+    else:
+        atoms_list = ase.io.read(filename, index=index, **kwargs)
     if not isinstance(atoms_list, list):
         atoms_list = [atoms_list]
 
@@ -527,7 +536,7 @@ def file_to_dataset(
     label: Optional[str] = None,
     transfer_info: bool = True,
     use_weight: bool = False,
-    use_modality: bool = False,
+    use_task: bool = False,
 ):
     """
     Deprecated
@@ -591,15 +600,15 @@ def file_to_dataset(
                     for loss_type in LossType:
                         weight_dict[loss_type.value] = 1
                     graph[KEY.DATA_WEIGHT] = weight_dict
-            if use_modality:
-                find_modality = False
+            if use_task:
+                find_task = False
                 for info in label_info[1:]:
                     if 'm=' in info.lower():
-                        graph[KEY.DATA_MODALITY] = (info.split('=')[1]).strip()
-                        find_modality = True
+                        graph[KEY.DATA_TASK] = (info.split('=')[1]).strip()
+                        find_task = True
                         break
-                if not find_modality:
-                    raise ValueError(f'Modality not given for {label}')
+                if not find_task:
+                    raise ValueError(f'Task not given for {label}')
 
         graph_dct[label_info[0].strip()] = graph_list
     db = AtomGraphDataset(graph_dct, cutoff)

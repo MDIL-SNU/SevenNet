@@ -47,19 +47,6 @@ class LossDefinition:
         ref = torch.reshape(batch_data[self.ref_key], (-1,))
         return pred, ref, None
 
-    def _ignore_unlabeled(
-        self,
-        pred: torch.Tensor,
-        ref: torch.Tensor,
-        data_weights: Optional[torch.Tensor] = None,
-    ) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
-        unlabeled = torch.isnan(ref)
-        pred = pred[~unlabeled]
-        ref = ref[~unlabeled]
-        if data_weights is not None:
-            data_weights = data_weights[~unlabeled]
-        return pred, ref, data_weights
-
     def get_loss(self, batch_data: Dict[str, Any], model: Optional[Callable] = None):
         """
         Function that return scalar
@@ -67,22 +54,18 @@ class LossDefinition:
         if self.criterion is None:
             raise NotImplementedError('LossDefinition has no criterion.')
         pred, ref, w_tensor = self._preprocess(batch_data, model)
-
-        if self.ignore_unlabeled:
-            pred, ref, w_tensor = self._ignore_unlabeled(pred, ref, w_tensor)
-
-        if len(pred) == 0:
-            assert self.ref_key is not None
-            return torch.zeros(1, device=batch_data[self.ref_key].device)
-
         ref = ref.to(dtype=pred.dtype)
-        if w_tensor is not None:
-            w_tensor = w_tensor.to(dtype=pred.dtype)
+        unlabeled = torch.isnan(ref) & self.ignore_unlabeled
+        # masked, not dropped: boolean indexing syncs the host
+        pred, ref = pred.masked_fill(unlabeled, 0.0), ref.masked_fill(unlabeled, 0.0)
 
         loss = self.criterion(pred, ref)
         if self.use_weight:
-            loss = torch.mean(loss * w_tensor)
-        return loss
+            loss = torch.mean(loss * w_tensor.to(dtype=pred.dtype))
+        if getattr(self.criterion, 'reduction', 'mean') == 'sum':
+            return loss
+        # mean over the labeled entries, 0 without any
+        return loss / (~unlabeled).mean(dtype=loss.dtype).clamp(min=1e-12)
 
 
 class PerAtomEnergyLoss(LossDefinition):
@@ -208,16 +191,16 @@ class StressLoss(LossDefinition):
 
 class L2Regularization(LossDefinition):
     """
-    L2 regularization for task-specific (modal) parameters.
-    Regularizes the last weight view of modal-specific IrrepsLinear layers,
-    which corresponds to the modal input dimension.
+    L2 regularization for task-specific parameters.
+    Regularizes the last weight view of task-specific IrrepsLinear layers,
+    which corresponds to the task input dimension.
     """
 
     def __init__(
         self,
         name: str,
         module_keys: List[str],
-        reg_modal_only: bool = True,
+        reg_task_only: bool = True,
     ):
         super().__init__(
             name=name,
@@ -227,11 +210,10 @@ class L2Regularization(LossDefinition):
             pred_key=None,
         )
         self.module_keys = module_keys
-        self.reg_modal_only = reg_modal_only
+        self.reg_task_only = reg_task_only
 
     def get_loss(self, batch_data: Dict[str, Any], model: Optional[Callable] = None):
-        device = batch_data['x'].device
-        ret = torch.tensor([0.0], device=device)
+        ret = torch.zeros(1, device=batch_data['x'].device)
         for module_key in self.module_keys:
             module = model._modules[module_key]  # type: ignore
             reg_params = list(module._modules['linear'].weight_views())[-1]
@@ -249,44 +231,40 @@ class L2Regularization(LossDefinition):
             dot = torch.dot(reg_params[0], reg_params[1])
             norm = torch.norm(reg_params[0]) * torch.norm(reg_params[1])
             cosine_list.append(dot / norm)
-        ret = torch.tensor(
-            [sum(cosine_list) / len(cosine_list)],
-            device=batch_data['x'].device,
-        )
-        return ret
+        return (sum(cosine_list) / len(cosine_list)).reshape(1)
 
 
-def get_modal_regularization(
+def get_task_regularization(
     config: Dict[str, Any],
     model: Optional[torch.nn.Module] = None,
 ) -> Optional[Tuple[LossDefinition, float]]:
     reg_params = config.get(KEY.REG_PARAM, {})
 
-    modal_param = reg_params.get('modal', {})
-    if not modal_param or not config.get(KEY.USE_MODALITY, False):
+    task_param = reg_params.get('task', {})
+    if not task_param or not config.get(KEY.USE_TASK, False):
         return None
 
     if not model:
-        raise ValueError('modal reg is requested but model is not given.')
+        raise ValueError('task reg is requested but model is not given.')
 
     module_keys_to_reg = []
     for module_key in list(model._modules.keys()):
         for (
-            use_modal_module_key,
-            modal_module_name,
-        ) in CONST.IMPLEMENTED_MODAL_MODULE_DICT.items():
+            use_task_module_key,
+            task_module_name,
+        ) in CONST.IMPLEMENTED_TASK_MODULE_DICT.items():
             if (
-                not config[use_modal_module_key]
-                or modal_module_name not in module_key
+                not config[use_task_module_key]
+                or task_module_name not in module_key
             ):
                 continue
-            elif modal_module_name == 'reduce_input_to_hidden':
+            elif task_module_name == 'reduce_input_to_hidden':
                 continue
             module_keys_to_reg.append(module_key)
 
     return (
-        L2Regularization('L2_modal', module_keys_to_reg, reg_modal_only=True),
-        float(modal_param.get(KEY.REG_WEIGHT, 1e-5)),
+        L2Regularization('L2_task', module_keys_to_reg, reg_task_only=True),
+        float(task_param.get(KEY.REG_WEIGHT, 1e-5)),
     )
 
 
@@ -356,7 +334,7 @@ def get_loss_functions_from_config(
 
     if addi_loss := get_ewc_loss(config):
         loss_functions.append(addi_loss)
-    if addi_loss := get_modal_regularization(config, model):
+    if addi_loss := get_task_regularization(config, model):
         loss_functions.append(addi_loss)
 
     return loss_functions

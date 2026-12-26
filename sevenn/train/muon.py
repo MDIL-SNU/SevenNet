@@ -78,34 +78,34 @@ def _mixed_e3nn_step(
 ) -> None:
     """
     Apply Muon and Adam to disjoint instruction blocks of one flat weight.
-    orthogonals: the scaled Newton-Schulz result per block, None for modal
+    orthogonals: the scaled Newton-Schulz result per block, None for task
     (Adam) blocks.
     """
     grad = parameter.grad
-    modal_grad = torch.cat(
-        [grad[slice(*slice_data)] for slice_data, _, is_modal in blocks if is_modal]
+    task_grad = torch.cat(
+        [grad[slice(*slice_data)] for slice_data, _, is_task in blocks if is_task]
     )
-    if 'modal_exp_avg' not in state:
-        state['modal_exp_avg'] = torch.zeros_like(modal_grad)
-        state['modal_exp_avg_sq'] = torch.zeros_like(modal_grad)
-        state['modal_step'] = 0
-    state['modal_step'] += 1
-    modal_update = _adam_update(
-        modal_grad,
-        state['modal_exp_avg'],
-        state['modal_exp_avg_sq'],
-        state['modal_step'],
+    if 'task_exp_avg' not in state:
+        state['task_exp_avg'] = torch.zeros_like(task_grad)
+        state['task_exp_avg_sq'] = torch.zeros_like(task_grad)
+        state['task_step'] = 0
+    state['task_step'] += 1
+    task_update = _adam_update(
+        task_grad,
+        state['task_exp_avg'],
+        state['task_exp_avg_sq'],
+        state['task_step'],
         adam_group['betas'],
         adam_group['eps'],
     )
 
     pieces = []
-    modal_offset = 0
-    for (slice_data, _, is_modal), orthogonal in zip(blocks, orthogonals):
+    task_offset = 0
+    for (slice_data, _, is_task), orthogonal in zip(blocks, orthogonals):
         parameter_block = parameter[slice(*slice_data)]
-        if is_modal:
-            update = modal_update.narrow(0, modal_offset, parameter_block.numel())
-            modal_offset += parameter_block.numel()
+        if is_task:
+            update = task_update.narrow(0, task_offset, parameter_block.numel())
+            task_offset += parameter_block.numel()
             group = adam_group
         else:
             update = orthogonal.flatten()
@@ -121,18 +121,18 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
     Replicated-DDP Muon with an auxiliary Adam parameter group.
 
     Newton-Schulz runs once per distinct (matrix shape, Muon scale) on the
-    stacked blocks of all parameters. cuda_graph=True replays the learning-rate
+    stacked blocks of all parameters. cuda_graph (default) replays the learning-rate
     independent part (momentum, Newton-Schulz) from a CUDA graph.
     """
 
     @classmethod
     def from_model(
-        cls, model: torch.nn.Module, cuda_graph: bool = False, **kwargs
+        cls, model: torch.nn.Module, cuda_graph: bool = True, **kwargs
     ) -> 'MuonWithAuxAdam':
         return cls(build_muon_param_groups(model, **kwargs), cuda_graph=cuda_graph)
 
     def __init__(
-        self, params: Iterable[Dict[str, Any]], cuda_graph: bool = False
+        self, params: Iterable[Dict[str, Any]], cuda_graph: bool = True
     ) -> None:
         groups = list(params)
         if not groups:
@@ -244,7 +244,7 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
     ) -> List[torch.Tensor | List[torch.Tensor | None]]:
         """
         Advance the momentum buffers and orthogonalize every block. Returns per
-        parameter the full update, or the per-block results if it has modal
+        parameter the full update, or the per-block results if it has task
         (Adam) blocks.
         """
         torch._foreach_lerp_(buffers, grads, 1.0 - group['momentum'])
@@ -374,9 +374,9 @@ def _muon_plan(
         # e3nn Linear instruction views are stored (fan_in, fan_out).
         return [
             None
-            if is_modal
+            if is_task
             else (slice(*slice_data), shape, _muon_shape_factor(shape[1], shape[0]))
-            for slice_data, shape, is_modal in blocks
+            for slice_data, shape, is_task in blocks
         ]
     if parameter.ndim < 2:
         raise ValueError('Muon requires a matrix-valued update')
@@ -394,7 +394,7 @@ def _muon_plan(
 
 def _e3nn_block_metadata(
     linear: torch.nn.Module,
-    modal_input_index: int | None = None,
+    task_input_index: int | None = None,
 ) -> List[E3nnBlock]:
     blocks = []
     offset = 0
@@ -404,11 +404,11 @@ def _e3nn_block_metadata(
                 f'Expected a 2D e3nn Linear block, got {tuple(view.shape)}'
             )
         size = view.numel()
-        use_modal_adam = (
-            modal_input_index is not None and instruction.i_in == modal_input_index
+        use_task_adam = (
+            task_input_index is not None and instruction.i_in == task_input_index
         )
         blocks.append(
-            ((offset, offset + size, None), tuple(view.shape), use_modal_adam)
+            ((offset, offset + size, None), tuple(view.shape), use_task_adam)
         )
         offset += size
     if offset != linear.weight.numel():
@@ -416,9 +416,9 @@ def _e3nn_block_metadata(
             f'e3nn block coverage mismatch: blocks={offset}, '
             f'weight={linear.weight.numel()}'
         )
-    if modal_input_index is not None and not any(block[2] for block in blocks):
+    if task_input_index is not None and not any(block[2] for block in blocks):
         raise ValueError(
-            f'No e3nn instruction found for modal input index {modal_input_index}'
+            f'No e3nn instruction found for task input index {task_input_index}'
         )
     return blocks
 
@@ -463,24 +463,24 @@ def build_muon_param_groups(
                 raise ValueError(f'Missing e3nn Linear metadata for {name}')
             wrapper_name = module_name.rpartition('.')[0]
             wrapper = modules.get(wrapper_name)
-            num_modalities = getattr(wrapper, 'num_modalities', 0)
-            modal_input_index = None
-            if num_modalities > 1:
-                modal_input_index = len(linear.irreps_in) - 1
-                modal_mul, modal_irrep = linear.irreps_in[modal_input_index]
+            num_tasks = getattr(wrapper, 'num_tasks', 0)
+            task_input_index = None
+            if num_tasks > 1:
+                task_input_index = len(linear.irreps_in) - 1
+                task_mul, task_irrep = linear.irreps_in[task_input_index]
                 if (
-                    modal_mul != num_modalities
-                    or modal_irrep.l != 0
-                    or modal_irrep.p != 1
+                    task_mul != num_tasks
+                    or task_irrep.l != 0
+                    or task_irrep.p != 1
                 ):
                     raise ValueError(
                         'Expected the final e3nn input irrep to be the appended '
-                        f'{num_modalities}x0e modality block for {name}, got '
-                        f'{modal_mul}x{modal_irrep}'
+                        f'{num_tasks}x0e task block for {name}, got '
+                        f'{task_mul}x{task_irrep}'
                     )
             block_map[len(muon_params)] = _e3nn_block_metadata(
                 linear,
-                modal_input_index=modal_input_index,
+                task_input_index=task_input_index,
             )
             muon_params.append(parameter)
         elif is_radial_matrix:

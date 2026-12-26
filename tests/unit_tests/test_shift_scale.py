@@ -4,9 +4,9 @@ import torch
 import sevenn._keys as KEY
 from sevenn._const import NUM_UNIV_ELEMENT, AtomGraphDataType
 from sevenn.nn.scale import (
-    ModalWiseRescale,
     Rescale,
     SpeciesWiseRescale,
+    TaskWiseRescale,
     get_resolved_shift_scale,
 )
 
@@ -161,85 +161,85 @@ def test_specieswise_rescale_get_shift_scale():
 
 
 ################################################################################
-#                       Tests for ModalWiseRescale                             #
+#                       Tests for TaskWiseRescale                             #
 ################################################################################
 
 
-def test_modalwise_rescale_init():
+def test_taskwise_rescale_init():
     """
-    Basic sanity check for ModalWiseRescale initialization with
+    Basic sanity check for TaskWiseRescale initialization with
     certain shapes.
     """
-    # Suppose we have 2 modals, 3 species => shift, scale is shape [2,3]
+    # Suppose we have 2 tasks, 3 species => shift, scale is shape [2,3]
     shift = [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]
     scale = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
-    module = ModalWiseRescale(
+    module = TaskWiseRescale(
         shift=shift,
         scale=scale,
-        use_modal_wise_shift=True,
-        use_modal_wise_scale=True,
+        use_task_wise_shift=True,
+        use_task_wise_scale=True,
     )
     # Check shape
     assert module.shift.shape == torch.Size([2, 3])
     assert module.scale.shape == torch.Size([2, 3])
 
 
-def test_modalwise_rescale_forward():
+def test_taskwise_rescale_forward():
     """
-    Test that the forward pass of ModalWiseRescale matches
-    output[i] = input[i] * scale[modal_i, atom_i] + shift[modal_i, atom_i]
-    when both use_modal_wise_{shift,scale} are True.
+    Test that the forward pass of TaskWiseRescale matches
+    output[i] = input[i] * scale[task_i, atom_i] + shift[task_i, atom_i]
+    when both use_task_wise_{shift,scale} are True.
     """
-    shift = [[0.0, 10.0], [5.0, 15.0]]  # shape [2 (modals), 2 (species)]
+    shift = [[0.0, 10.0], [5.0, 15.0]]  # shape [2 (tasks), 2 (species)]
     scale = [[1.0, 2.0], [10.0, 20.0]]
-    module = ModalWiseRescale(
+    module = TaskWiseRescale(
         shift=shift,
         scale=scale,
         data_key_in='in',
         data_key_out='out',
-        data_key_modal_indices='modal_idx',
+        data_key_task_indices='task_idx',
         data_key_atom_indices='atom_idx',
-        use_modal_wise_shift=True,
-        use_modal_wise_scale=True,
+        use_task_wise_shift=True,
+        use_task_wise_scale=True,
     )
 
     data: AtomGraphDataType = {
         'in': torch.tensor([[1.0], [1.0], [2.0], [2.0]]),
-        'modal_idx': torch.tensor([0, 1], dtype=torch.long),
+        'task_idx': torch.tensor([0, 1], dtype=torch.long),
         'atom_idx': torch.tensor([0, 1, 0, 1], dtype=torch.long),
         'batch': torch.tensor([0, 0, 1, 1], dtype=torch.long),
     }
 
     out = module(data)
-    # i=0 => modal_idx=0, atom_idx=0 => shift=0.0, scale=1.0 => out=1*1+0=1
-    # i=1 => modal_idx=0, atom_idx=1 => shift=10.0, scale=2.0 => out=1*2+10=12
-    # i=2 => modal_idx=1, atom_idx=0 => shift=5.0, scale=10.0 => out=2*10+5=25
-    # i=3 => modal_idx=1, atom_idx=1 => shift=15.0, scale=20.0 => out=2*20+15=55
+    # i=0 => task_idx=0, atom_idx=0 => shift=0.0, scale=1.0 => out=1*1+0=1
+    # i=1 => task_idx=0, atom_idx=1 => shift=10.0, scale=2.0 => out=1*2+10=12
+    # i=2 => task_idx=1, atom_idx=0 => shift=5.0, scale=10.0 => out=2*10+5=25
+    # i=3 => task_idx=1, atom_idx=1 => shift=15.0, scale=20.0 => out=2*20+15=55
     expected = torch.tensor([[1.0], [12.0], [25.0], [55.0]])
     assert acl(out['out'], expected)
 
 
-def test_modalwise_rescale_get_shift_scale():
+def test_taskwise_rescale_get_shift_scale():
     """
-    Test get_shift() and get_scale() with type_map and modal_map.
+    Test get_shift() and get_scale() with type_map and task_map.
     """
     # Setup
     shift = [[0.0, 10.0], [5.0, 15.0]]
     scale = [[1.0, 2.0], [10.0, 20.0]]
-    mod = ModalWiseRescale(
+    mod = TaskWiseRescale(
         shift=shift,
         scale=scale,
-        use_modal_wise_shift=True,
-        use_modal_wise_scale=True,
+        use_task_wise_shift=True,
+        use_task_wise_scale=True,
     )
 
-    # Suppose we have type_map and modal_map
+    # Suppose we have type_map and task_map
     type_map = {1: 0, 8: 1}  # Example: H->0, O->1
-    modal_map = {'a': 0, 'b': 1}
+    task_map = {'a': 0, 'b': 1}
 
     # get_shift, get_scale
-    s = mod.get_shift(type_map=type_map, modal_map=modal_map)
-    sc = mod.get_scale(type_map=type_map, modal_map=modal_map)
+    s = mod.get_shift(type_map=type_map, task_map=task_map)
+    sc = mod.get_scale(type_map=type_map, task_map=task_map)
     # Expect dict with keys "ambient", "pressure".
     # Example: s["ambient"] = [ shift(0,0), shift(0,1) ] mapped to H,O
     #          s["pressure"] = [ shift(1,0), shift(1,1) ]
@@ -283,21 +283,21 @@ def test_get_resolved_shift_scale_specieswise():
     assert sc[8] == scale_list[1]
 
 
-def test_get_resolved_shift_scale_modalwise():
+def test_get_resolved_shift_scale_taskwise():
     """
-    Test get_resolved_shift_scale for a ModalWiseRescale instance.
+    Test get_resolved_shift_scale for a TaskWiseRescale instance.
     """
     shift = [[0.0, 10.0], [5.0, 15.0]]
     scale = [[1.0, 2.0], [10.0, 20.0]]
-    mmod = ModalWiseRescale(
+    mmod = TaskWiseRescale(
         shift=shift,
         scale=scale,
-        use_modal_wise_shift=True,
-        use_modal_wise_scale=True,
+        use_task_wise_shift=True,
+        use_task_wise_scale=True,
     )
     type_map = {1: 0, 8: 1}
-    modal_map = {'a': 0, 'b': 1}
-    s, sc = get_resolved_shift_scale(mmod, type_map=type_map, modal_map=modal_map)
+    task_map = {'a': 0, 'b': 1}
+    s, sc = get_resolved_shift_scale(mmod, type_map=type_map, task_map=task_map)
     # We expect dictionaries
     assert isinstance(s, dict) and isinstance(sc, dict)
     # Keys "a", "pressure"
@@ -381,35 +381,35 @@ def test_specieswise_rescale_from_mappers(
 
 
 @pytest.mark.parametrize(
-    'shift, scale, use_modal_wise_shift, use_modal_wise_scale, '
-    'type_map, modal_map, expected_shift, expected_scale',
+    'shift, scale, use_task_wise_shift, use_task_wise_scale, '
+    'type_map, task_map, expected_shift, expected_scale',
     [
         # Example 1: single float for shift/scale,
-        # broadcast over 2 modals and 2 species
+        # broadcast over 2 tasks and 2 species
         (
             1.0,
             2.0,
-            True,  # shift depends on modal
-            True,  # scale depends on modal
+            True,  # shift depends on task
+            True,  # scale depends on task
             {1: 0, 8: 1},
             {'modA': 0, 'modB': 1},
-            # expect 2D => [2 modals x 2 species]
+            # expect 2D => [2 tasks x 2 species]
             [[1.0, 1.0], [1.0, 1.0]],
             [[2.0, 2.0], [2.0, 2.0]],
         ),
-        # Example 2: shift/scale are universal element-lists => use_modal=False => 1D
+        # Example 2: shift/scale are universal element-lists => use_task=False => 1D
         (
             [0.5] * NUM_UNIV_ELEMENT,
             [1.5] * NUM_UNIV_ELEMENT,
-            False,  # shift is not modal-wise
-            False,  # scale is not modal-wise
+            False,  # shift is not task-wise
+            False,  # scale is not task-wise
             {6: 0, 14: 1},  # e.g. C->0, Si->1
             {'modA': 0, 'modB': 1},
             # 1D => length = n_atom_types(=2)
             [0.5, 0.5],
             [1.5, 1.5],
         ),
-        # Example 3: shift is dict of modals -> each is float
+        # Example 3: shift is dict of tasks -> each is float
         #               => broadcast for each species
         (
             {'modA': 0.0, 'modB': 2.0},
@@ -418,11 +418,11 @@ def test_specieswise_rescale_from_mappers(
             True,
             {1: 0, 8: 1},
             {'modA': 0, 'modB': 1},
-            # shift => shape [2 modals, 2 species]
+            # shift => shape [2 tasks, 2 species]
             [[0.0, 0.0], [2.0, 2.0]],
             [[1.0, 1.0], [3.0, 3.0]],
         ),
-        # Example 4: already in "modal-wise + species-wise" shape, direct pass
+        # Example 4: already in "task-wise + species-wise" shape, direct pass
         (
             [[0.0, 10.0], [5.0, 15.0]],
             [[1.0, 2.0], [10.0, 20.0]],
@@ -433,10 +433,10 @@ def test_specieswise_rescale_from_mappers(
             [[0.0, 10.0], [5.0, 15.0]],
             [[1.0, 2.0], [10.0, 20.0]],
         ),
-        # Example 5: shift is a list of floats (one per modal),
-        #   but we want modal-wise => broadcast for each species
+        # Example 5: shift is a list of floats (one per task),
+        #   but we want task-wise => broadcast for each species
         (
-            [0.0, 10.0],  # length=2 => same as #modals
+            [0.0, 10.0],  # length=2 => same as #tasks
             [1.0, 2.0],
             True,
             True,
@@ -447,44 +447,44 @@ def test_specieswise_rescale_from_mappers(
         ),
     ],
 )
-def test_modalwise_rescale_from_mappers(
+def test_taskwise_rescale_from_mappers(
     shift,
     scale,
-    use_modal_wise_shift,
-    use_modal_wise_scale,
+    use_task_wise_shift,
+    use_task_wise_scale,
     type_map,
-    modal_map,
+    task_map,
     expected_shift,
     expected_scale,
 ):
     """
-    Test ModalWiseRescale.from_mappers for different shapes of shift/scale,
-    combined with type_map and modal_map.
+    Test TaskWiseRescale.from_mappers for different shapes of shift/scale,
+    combined with type_map and task_map.
     """
 
-    module = ModalWiseRescale.from_mappers(  # type: ignore
+    module = TaskWiseRescale.from_mappers(  # type: ignore
         shift=shift,
         scale=scale,
-        use_modal_wise_shift=use_modal_wise_shift,
-        use_modal_wise_scale=use_modal_wise_scale,
+        use_task_wise_shift=use_task_wise_shift,
+        use_task_wise_scale=use_task_wise_scale,
         type_map=type_map,
-        modal_map=modal_map,
+        task_map=task_map,
     )
     # Check shape of the resulting shift, scale
-    # If modal-wise, we expect a 2D shape: [n_modals, n_species]
+    # If task-wise, we expect a 2D shape: [n_tasks, n_species]
     # Otherwise, a 1D shape: [n_species]
-    if use_modal_wise_shift:
+    if use_task_wise_shift:
         assert module.shift.dim() == 2
-        assert module.shift.shape[0] == len(modal_map)
+        assert module.shift.shape[0] == len(task_map)
         assert module.shift.shape[1] == len(type_map)
     else:
         assert module.shift.dim() == 1
         assert module.shift.shape[0] == len(type_map)
 
     # Similarly for scale
-    if use_modal_wise_scale:
+    if use_task_wise_scale:
         assert module.scale.dim() == 2
-        assert module.scale.shape[0] == len(modal_map)
+        assert module.scale.shape[0] == len(task_map)
         assert module.scale.shape[1] == len(type_map)
     else:
         assert module.scale.dim() == 1

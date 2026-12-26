@@ -83,16 +83,16 @@ def parallel_potential_path(tmp_path_factory):
 
 
 @pytest.fixture(scope='module')
-def serial_modal_potential_path(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp('serial_modal_potential')
+def serial_task_potential_path(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp('serial_task_potential')
     pot_path = str(tmp / 'deployed_serial.pt')
     deploy(cp_mf_path, pot_path, 'PBE')
     return pot_path
 
 
 @pytest.fixture(scope='module')
-def parallel_modal_potential_path(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp('paralllel_modal_potential')
+def parallel_task_potential_path(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp('paralllel_task_potential')
     pot_path = str(tmp / 'deployed_parallel')
     deploy_parallel(cp_mf_path, pot_path, 'PBE')
     return ' '.join(['5', pot_path])
@@ -109,8 +109,8 @@ def ref_7net0_calculator():
 
 
 @pytest.fixture(scope='module')
-def ref_modal_calculator():
-    return SevenNetCalculator(cp_mf_path, modal='PBE', radial_table=False)
+def ref_task_calculator():
+    return SevenNetCalculator(cp_mf_path, task='PBE', radial_table=False)
 
 
 @pytest.fixture(scope='module')
@@ -128,9 +128,9 @@ def ref_7net0_stress_calculator():
 
 
 @pytest.fixture(scope='module')
-def ref_modal_stress_calculator():
+def ref_task_stress_calculator():
     return SevenNetCalculator(
-        cp_mf_path, modal='PBE', compute_atomic_virial=True, radial_table=False,
+        cp_mf_path, task='PBE', compute_atomic_virial=True, radial_table=False,
     )
 
 
@@ -527,21 +527,21 @@ def test_serial_stress_flash(
     'system',
     ['bulk', 'surface'],
 )
-def test_modal_serial_stress(
+def test_task_serial_stress(
     system,
-    serial_modal_potential_path,
-    ref_modal_stress_calculator,
+    serial_task_potential_path,
+    ref_task_stress_calculator,
     lammps_cmd, tmp_path
 ):
     atoms = get_system(system)
     atoms_lammps = serial_stress_lammps_run(
         atoms=atoms,
-        potential=serial_modal_potential_path,
+        potential=serial_task_potential_path,
         wd=tmp_path,
-        test_name='modal serial lmp test',
+        test_name='task serial lmp test',
         lammps_cmd=lammps_cmd,
     )
-    atoms.calc = ref_modal_stress_calculator
+    atoms.calc = ref_task_stress_calculator
     assert_atoms(atoms, atoms_lammps)
 
 
@@ -646,18 +646,18 @@ run 0
     'system',
     ['bulk', 'surface'],
 )
-def test_modal_serial(
-    system, serial_modal_potential_path, ref_modal_calculator, lammps_cmd, tmp_path
+def test_task_serial(
+    system, serial_task_potential_path, ref_task_calculator, lammps_cmd, tmp_path
 ):
     atoms = get_system(system)
     atoms_lammps = serial_lammps_run(
         atoms=atoms,
-        potential=serial_modal_potential_path,
+        potential=serial_task_potential_path,
         wd=tmp_path,
         test_name='serial lmp test',
         lammps_cmd=lammps_cmd,
     )
-    atoms.calc = ref_modal_calculator
+    atoms.calc = ref_task_calculator
     assert_atoms(atoms, atoms_lammps)
 
 
@@ -668,11 +668,11 @@ def test_modal_serial(
         ('surface', 2),
     ],
 )
-def test_modal_parallel(
+def test_task_parallel(
     system,
     ncores,
-    parallel_modal_potential_path,
-    ref_modal_calculator,
+    parallel_task_potential_path,
+    ref_task_calculator,
     lammps_cmd,
     mpirun_cmd,
     tmp_path,
@@ -686,14 +686,14 @@ def test_modal_parallel(
     atoms = get_system(system, replicate=rep)
     atoms_lammps = parallel_lammps_run(
         atoms=atoms,
-        potential=parallel_modal_potential_path,
+        potential=parallel_task_potential_path,
         wd=tmp_path,
         test_name='parallel lmp test',
         lammps_cmd=lammps_cmd,
         mpirun_cmd=mpirun_cmd,
         ncores=ncores,
     )
-    atoms.calc = ref_modal_calculator
+    atoms.calc = ref_task_calculator
     assert_atoms(atoms, atoms_lammps)
 
 

@@ -16,11 +16,11 @@ IMPLEMENTED_CUTOFF_FUNCTION = ['poly_cut', 'XPLOR']
 IMPLEMENTED_SELF_CONNECTION_TYPE = ['nequip', 'linear']
 IMPLEMENTED_INTERACTION_TYPE = ['nequip']
 
-IMPLEMENTED_MODAL_MODULE_DICT = {
-    KEY.USE_MODAL_NODE_EMBEDDING: 'onehot_to_feature_x',
-    KEY.USE_MODAL_SELF_INTER_INTRO: 'self_interaction_1',
-    KEY.USE_MODAL_SELF_INTER_OUTRO: 'self_interaction_2',
-    KEY.USE_MODAL_OUTPUT_BLOCK: 'reduce_input_to_hidden',
+IMPLEMENTED_TASK_MODULE_DICT = {
+    KEY.USE_TASK_NODE_EMBEDDING: 'onehot_to_feature_x',
+    KEY.USE_TASK_SELF_INTER_INTRO: 'self_interaction_1',
+    KEY.USE_TASK_SELF_INTER_OUTRO: 'self_interaction_2',
+    KEY.USE_TASK_OUTPUT_BLOCK: 'reduce_input_to_hidden',
 }
 
 IMPLEMENTED_SHIFT = ['per_atom_energy_mean', 'elemwise_reference_energies']
@@ -34,8 +34,8 @@ SUPPORTING_ERROR_TYPES = [
     'Stress',
     'Stress_GPa',
     'TotalLoss',
-    'L2_modal',
-    'Modal_cos',
+    'L2_task',
+    'Task_cos',
 ]
 
 IMPLEMENTED_MODEL = ['E3_equivariant_model']
@@ -139,10 +139,10 @@ DEFAULT_E3_EQUIVARIANT_MODEL_CONFIG = {
     KEY.TRAIN_SCALE: False,
     # KEY.OPTIMIZE_BY_REDUCE: True,  # deprecated, always True
     KEY.USE_BIAS_IN_LINEAR: False,
-    KEY.USE_MODAL_NODE_EMBEDDING: False,
-    KEY.USE_MODAL_SELF_INTER_INTRO: False,
-    KEY.USE_MODAL_SELF_INTER_OUTRO: False,
-    KEY.USE_MODAL_OUTPUT_BLOCK: False,
+    KEY.USE_TASK_NODE_EMBEDDING: False,
+    KEY.USE_TASK_SELF_INTER_INTRO: False,
+    KEY.USE_TASK_SELF_INTER_OUTRO: False,
+    KEY.USE_TASK_OUTPUT_BLOCK: False,
     KEY.READOUT_AS_FCN: False,
     # Applied af readout as fcn is True
     KEY.READOUT_FCN_HIDDEN_NEURONS: [30, 30],
@@ -185,10 +185,10 @@ MODEL_CONFIG_CONDITION = {
     KEY.TRAIN_SCALE: bool,
     KEY.TRAIN_DENOMINTAOR: bool,
     KEY.USE_BIAS_IN_LINEAR: bool,
-    KEY.USE_MODAL_NODE_EMBEDDING: bool,
-    KEY.USE_MODAL_SELF_INTER_INTRO: bool,
-    KEY.USE_MODAL_SELF_INTER_OUTRO: bool,
-    KEY.USE_MODAL_OUTPUT_BLOCK: bool,
+    KEY.USE_TASK_NODE_EMBEDDING: bool,
+    KEY.USE_TASK_SELF_INTER_INTRO: bool,
+    KEY.USE_TASK_SELF_INTER_OUTRO: bool,
+    KEY.USE_TASK_OUTPUT_BLOCK: bool,
     KEY.READOUT_AS_FCN: bool,
     KEY.READOUT_FCN_HIDDEN_NEURONS: list,
     KEY.READOUT_FCN_ACTIVATION: str,
@@ -234,17 +234,18 @@ DEFAULT_DATA_CONFIG = {
     KEY.COMPUTE_STATISTICS: True,
     KEY.DATASET_TYPE: 'graph',
     # KEY.USE_SPECIES_WISE_SHIFT_SCALE: False,
-    KEY.USE_MODAL_WISE_SHIFT: False,
-    KEY.USE_MODAL_WISE_SCALE: False,
+    KEY.USE_TASK_WISE_SHIFT: False,
+    KEY.USE_TASK_WISE_SCALE: False,
     KEY.SHIFT: 'per_atom_energy_mean',
     KEY.SCALE: 'force_rms',
     KEY.REHEARSAL: False,
     KEY.MEM_BATCH_SIZE: 0,
     KEY.MEM_RATIO: 1,
     KEY.LOADER_KWARGS: {},
+    KEY.VALID_LOADER_KWARGS: {},
     # KEY.DATA_SHUFFLE: True,
     # KEY.DATA_WEIGHT: False,
-    # KEY.DATA_MODALITY: False,
+    # KEY.DATA_TASK: False,
 }
 
 DATA_CONFIG_CONDITION = {
@@ -261,8 +262,8 @@ DATA_CONFIG_CONDITION = {
     # KEY.USE_SPECIES_WISE_SHIFT_SCALE: bool,
     KEY.SHIFT: lambda x: type(x) in [float, list] or x in IMPLEMENTED_SHIFT,
     KEY.SCALE: lambda x: type(x) in [float, list] or x in IMPLEMENTED_SCALE,
-    KEY.USE_MODAL_WISE_SHIFT: bool,
-    KEY.USE_MODAL_WISE_SCALE: bool,
+    KEY.USE_TASK_WISE_SHIFT: bool,
+    KEY.USE_TASK_WISE_SCALE: bool,
     KEY.REHEARSAL: lambda x: isinstance(x, bool),
     KEY.MEM_BATCH_SIZE: lambda x: isinstance(x, int) and not isinstance(x, bool),
     KEY.MEM_RATIO: lambda x: isinstance(x, (int, float))
@@ -271,7 +272,7 @@ DATA_CONFIG_CONDITION = {
     # KEY.DATA_SHUFFLE: bool,
     KEY.COMPUTE_STATISTICS: bool,
     # KEY.DATA_WEIGHT: bool,
-    # KEY.DATA_MODALITY: bool,
+    # KEY.DATA_TASK: bool,
 }
 
 
@@ -306,9 +307,9 @@ DEFAULT_TRAINING_CONFIG = {
         KEY.RESET_EPOCH: False,
         KEY.RESET_DATA_PROGRESS: True,
         KEY.USE_STATISTIC_VALUES_OF_CHECKPOINT: True,
-        KEY.USE_STATISTIC_VALUES_FOR_CP_MODAL_ONLY: True,
+        KEY.USE_STATISTIC_VALUES_FOR_CP_TASK_ONLY: True,
     },
-    # KEY.DEFAULT_MODAL: 'common',
+    # KEY.DEFAULT_TASK: 'common',
     KEY.CSV_LOG: 'log.csv',
     KEY.NUM_WORKERS: 0,
     KEY.IS_TRAIN_STRESS: True,
@@ -321,7 +322,7 @@ DEFAULT_TRAINING_CONFIG = {
     ],
     KEY.BEST_METRIC: 'TotalLoss',
     KEY.USE_WEIGHT: False,
-    KEY.USE_MODALITY: False,
+    KEY.USE_TASK: False,
 }
 
 
@@ -344,15 +345,15 @@ TRAINING_CONFIG_CONDITION = {
         KEY.RESET_EPOCH: bool,
         KEY.RESET_DATA_PROGRESS: bool,
         KEY.USE_STATISTIC_VALUES_OF_CHECKPOINT: bool,
-        KEY.USE_STATISTIC_VALUES_FOR_CP_MODAL_ONLY: bool,
+        KEY.USE_STATISTIC_VALUES_FOR_CP_TASK_ONLY: bool,
     },
-    KEY.DEFAULT_MODAL: str,
+    KEY.DEFAULT_TASK: str,
     KEY.IS_TRAIN_STRESS: bool,
     KEY.TRAIN_SHUFFLE: bool,
     KEY.ERROR_RECORD: error_record_condition,
     KEY.BEST_METRIC: str,
     KEY.CSV_LOG: str,
-    KEY.USE_MODALITY: bool,
+    KEY.USE_TASK: bool,
     KEY.USE_WEIGHT: bool,
 }
 

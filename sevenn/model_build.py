@@ -23,7 +23,7 @@ from .nn.force_output import ForceStressOutputFromEdge
 from .nn.interaction_blocks import NequIP_interaction_block
 from .nn.linear import AtomReduce, FCN_e3nn, IrrepsLinear
 from .nn.node_embedding import OnehotEmbedding
-from .nn.scale import ModalWiseRescale, Rescale, SpeciesWiseRescale
+from .nn.scale import Rescale, SpeciesWiseRescale, TaskWiseRescale
 from .nn.self_connection import (
     SelfConnectionIntro,
     SelfConnectionLinearIntro,
@@ -142,8 +142,8 @@ def init_feature_reduce(config: Dict[str, Any], irreps_x: Irreps) -> OrderedDict
 
 def init_shift_scale(
     config: Dict[str, Any],
-) -> Union[Rescale, SpeciesWiseRescale, ModalWiseRescale]:
-    # for mm, ex, shift: modal_idx -> shifts
+) -> Union[Rescale, SpeciesWiseRescale, TaskWiseRescale]:
+    # for mm, ex, shift: task_idx -> shifts
     shift_scale = []
     train_shift = config.get(KEY.TRAIN_SHIFT, False)
     train_scale = config.get(KEY.TRAIN_SCALE, False)
@@ -156,7 +156,7 @@ def init_shift_scale(
         train_scale = True
     type_map = config[KEY.TYPE_MAP]
 
-    # in case of modal, shift or scale has more dims [][]
+    # in case of task, shift or scale has more dims [][]
     # correct typing (I really want static python)
     for s in (config[KEY.SHIFT], config[KEY.SCALE]):
         if hasattr(s, 'tolist'):  # numpy or torch
@@ -170,14 +170,14 @@ def init_shift_scale(
 
     ss_kwargs = {'train_shift': train_shift, 'train_scale': train_scale}
     rescale_module = None
-    if config.get(KEY.USE_MODALITY, False):
-        rescale_module = ModalWiseRescale.from_mappers(  # type: ignore
+    if config.get(KEY.USE_TASK, False):
+        rescale_module = TaskWiseRescale.from_mappers(  # type: ignore
             shift,
             scale,
-            config[KEY.USE_MODAL_WISE_SHIFT],
-            config[KEY.USE_MODAL_WISE_SCALE],
+            config[KEY.USE_TASK_WISE_SHIFT],
+            config[KEY.USE_TASK_WISE_SCALE],
             type_map=type_map,
-            modal_map=config[KEY.MODAL_MAP],
+            task_map=config[KEY.TASK_MAP],
             **ss_kwargs,
         )
     elif all([isinstance(s, float) for s in shift_scale]):
@@ -192,26 +192,26 @@ def init_shift_scale(
     return rescale_module
 
 
-def patch_modality(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
+def patch_task(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
     """
-    Postprocess 7net-model to multimodal model.
-    1. prepend modality one-hot embedding layer
-    2. patch modalities of IrrepsLinear layers
-    Modality aware shift scale is handled by init_shift_scale, not here
+    Postprocess 7net-model to multitask model.
+    1. prepend task one-hot embedding layer
+    2. patch tasks of IrrepsLinear layers
+    Task aware shift scale is handled by init_shift_scale, not here
     """
     cfg = config
-    if not cfg.get(KEY.USE_MODALITY, False):
+    if not cfg.get(KEY.USE_TASK, False):
         return layers
 
     _layers = list(layers.items())
     _layers = _insert_after(
         'onehot_idx_to_onehot',
         (
-            'one_hot_modality',
+            'one_hot_task',
             OnehotEmbedding(
-                num_classes=config[KEY.NUM_MODALITIES],
-                data_key_x=KEY.MODAL_TYPE,
-                data_key_out=KEY.MODAL_ATTR,
+                num_classes=config[KEY.NUM_TASKS],
+                data_key_x=KEY.TASK_TYPE,
+                data_key_out=KEY.TASK_ATTR,
                 data_key_save=None,
                 data_key_additional=None,
             ),
@@ -220,23 +220,23 @@ def patch_modality(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
     )
     layers = OrderedDict(_layers)
 
-    num_modal = config[KEY.NUM_MODALITIES]
+    num_task = config[KEY.NUM_TASKS]
     for k, module in layers.items():
         if not isinstance(module, IrrepsLinear):
             continue
         if (
-            (cfg[KEY.USE_MODAL_NODE_EMBEDDING] and k.endswith('onehot_to_feature_x'))
+            (cfg[KEY.USE_TASK_NODE_EMBEDDING] and k.endswith('onehot_to_feature_x'))
             or (
-                cfg[KEY.USE_MODAL_SELF_INTER_INTRO]
+                cfg[KEY.USE_TASK_SELF_INTER_INTRO]
                 and k.endswith('self_interaction_1')
             )
             or (
-                cfg[KEY.USE_MODAL_SELF_INTER_OUTRO]
+                cfg[KEY.USE_TASK_SELF_INTER_OUTRO]
                 and k.endswith('self_interaction_2')
             )
-            or (cfg[KEY.USE_MODAL_OUTPUT_BLOCK] and k == 'reduce_input_to_hidden')
+            or (cfg[KEY.USE_TASK_OUTPUT_BLOCK] and k == 'reduce_input_to_hidden')
         ):
-            module.set_num_modalities(num_modal)
+            module.set_num_tasks(num_task)
     return layers
 
 
@@ -386,7 +386,7 @@ def patch_lunatp(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
 
 
 def patch_modules(layers: OrderedDict, config: Dict[str, Any]) -> OrderedDict:
-    layers = patch_modality(layers, config)
+    layers = patch_task(layers, config)
     layers = patch_cue(layers, config)
     layers = patch_flash_tp(layers, config)
     layers = patch_oeq(layers, config)
@@ -629,10 +629,10 @@ def _model_layers(config: dict, parallel: bool):
     common_args = {
         'cutoff': cutoff,
         'type_map': config[KEY.TYPE_MAP],
-        'modal_map': config.get(KEY.MODAL_MAP, None),
+        'task_map': config.get(KEY.TASK_MAP, None),
         'eval_type_map': False if parallel else True,
-        'eval_modal_map': False
-        if not config.get(KEY.USE_MODALITY, False) or parallel
+        'eval_task_map': False
+        if not config.get(KEY.USE_TASK, False) or parallel
         else True,
         'data_key_grad': grad_key,
     }

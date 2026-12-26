@@ -128,7 +128,7 @@ An ML-IAP potential checkpoint can be deployed using ``sevenn get_model`` comman
 sevenn get_model \
     {pretrained_name or checkpoint_path} \
     --use_mliap \
-    --modal {task_name}  # Required when using multi-fidelity model
+    --task {task_name}  # Required when using multi-fidelity model
 ```
 
 
@@ -136,29 +136,44 @@ Single- and multi-rank runs enable radial interpolation by default for
 compatible models with any TP backend. CUDA LunaTP also enables fused
 kernels by default.
 
-Single-rank CUDA enables ghost folding and graph replay by default. Ghost
-folding maps periodic ghost atoms to their local owners. The two settings
-can be set independently. FlashTP and multi-rank runs use eager execution.
+The number of MPI ranks decides how ghost atoms are handled:
+
+- One rank maps periodic ghost atoms to their local owners, on CPU and CUDA.
+  CUDA also enables graph replay by default.
+- Several ranks exchange ghost features through LAMMPS before every
+  convolution and use eager execution.
+
+FlashTP always uses eager execution.
 
 | Option | Effect |
 |---|---|
 | `--disable_cuda_graph` | Use eager execution on one CUDA rank |
-| `--disable_ghost_folding` | Preserve ghost rows and the LAMMPS feature exchanges |
 | `--disable_fused` | Use the standard TP kernels |
 | `--disable_radial_table` | Evaluate the original radial MLP |
 | `--radial_knots` | Set the number of Hermite knots (default grid spacing is 0.002 Å) |
 | `--radial_r_min` | Set the first knot in Å (0 by default) |
+| `--species_widths` | With LunaTP, also compile the kernels for runs with these numbers of elements |
 
 Existing deployed potentials keep their
-saved options. To override them at run time, set `SEVENN_MLIAP_CUDA_GRAPH`,
-`SEVENN_MLIAP_GHOST_FOLDING`, `SEVENN_MLIAP_FUSED`, or
-`SEVENN_MLIAP_RADIAL_TABLE` to `1` or `0`. With folding disabled, graph
-replay captures the model segments between LAMMPS ghost exchanges and
-uses eager execution when the ordered neighbor graph changes.
+saved options, except a saved ghost folding choice, which is ignored. To
+override them at run time, set `SEVENN_MLIAP_CUDA_GRAPH`,
+`SEVENN_MLIAP_FUSED`, or `SEVENN_MLIAP_RADIAL_TABLE` to `1` or `0`.
+
+The number of ranks is read from the MPI launcher's environment
+(`OMPI_COMM_WORLD_SIZE`, `PMI_SIZE`, `MV2_COMM_WORLD_SIZE`, `PMIX_UNIV_SIZE`,
+`SLURM_STEP_NUM_TASKS`). A multi-rank run under a launcher that sets none of
+them stops with an error about a ghost atom owned by another rank: export
+`OMPI_COMM_WORLD_SIZE` with the number of ranks.
 
 ```bash
 sevenn get_model {pretrained_name or checkpoint_path} --use_mliap --enable_lunatp
 ```
+
+With LunaTP, deployment compiles the kernels of the potential (see
+[kernel compilation](./accelerator.md#kernel-compilation)), so that LAMMPS
+finds them in the cache. Without `--species_widths` these are the kernels for
+all elements of the model, and a run with fewer elements of a model with
+tensor-product self-connections compiles its narrower kernels at the first step.
 
 ### Single-GPU MD
 Below is an example snippet of a LAMMPS script for using SevenNet models with ML-IAP:

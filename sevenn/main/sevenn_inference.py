@@ -16,6 +16,8 @@ def add_parser(subparsers):
 
 
 def add_args(parser):
+    import sevenn.scripts.backward_compatibility as compat
+
     ag = parser
     ag.add_argument('checkpoint', type=str, help=checkpoint_help)
     ag.add_argument('targets', type=str, nargs='+', help=target_help)
@@ -61,10 +63,20 @@ def add_args(parser):
     )
     ag.add_argument(
         '-m',
-        '--modal',
+        '--task',
         type=str,
         default=None,
-        help='modality for multi-modal inference',
+        help='task for multi-task inference',
+    )
+    ag.add_argument(
+        '--modal', type=compat.renamed_to('--task'), help=argparse.SUPPRESS
+    )
+    ag.add_argument(
+        '--sequence',
+        type=str,
+        default=None,
+        help='.npy file of the rows of .aselmdb targets to evaluate, '
+             'counted over all files in sorted order',
     )
     ag.add_argument(
         '-cueq',
@@ -163,11 +175,12 @@ def run(args):
         args.batch,
         args.save_graph,
         args.allow_unlabeled,
-        args.modal,
+        args.task,
         enable_cueq=args.enable_cueq,
         enable_flash=args.enable_flash,
         enable_oeq=args.enable_oeq,
         enable_lunatp=args.enable_lunatp,
+        sequence=args.sequence,
         **fmt_kwargs,
     )
 

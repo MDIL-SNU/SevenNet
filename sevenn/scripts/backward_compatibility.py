@@ -3,11 +3,93 @@ Debt
 keep old pre-trained checkpoints unchanged.
 """
 
+import argparse
 import copy
 
 import torch
 
 import sevenn._keys as KEY
+
+# names before the multi-fidelity channel 'modal' was renamed to 'task'
+_OLD_TASK_NAMES = {
+    'use_modality': KEY.USE_TASK,
+    'default_modal': KEY.DEFAULT_TASK,
+    'modal_list': KEY.TASK_LIST,
+    '_number_of_modalities': KEY.NUM_TASKS,
+    '_modal_map': KEY.TASK_MAP,
+    'use_modality_cp': KEY.USE_TASK + '_cp',
+    '_number_of_modalities_cp': KEY.NUM_TASKS + '_cp',
+    '_modal_map_cp': KEY.TASK_MAP + '_cp',
+    'use_modal_node_embedding': KEY.USE_TASK_NODE_EMBEDDING,
+    'use_modal_self_inter_intro': KEY.USE_TASK_SELF_INTER_INTRO,
+    'use_modal_self_inter_outro': KEY.USE_TASK_SELF_INTER_OUTRO,
+    'use_modal_output_block': KEY.USE_TASK_OUTPUT_BLOCK,
+    'use_modal_wise_shift': KEY.USE_TASK_WISE_SHIFT,
+    'use_modal_wise_scale': KEY.USE_TASK_WISE_SCALE,
+    'use_statistic_values_for_cp_modal_only': (
+        KEY.USE_STATISTIC_VALUES_FOR_CP_TASK_ONLY
+    ),
+    'data_modality': KEY.DATA_TASK,
+    'modal': 'task',  # regularization_param
+    'L2_modal': 'L2_task',
+    'Modal_cos': 'Task_cos',
+}
+
+
+def rename_modal_config(config):
+    """Rename the old names in a config in place and return them as {old: new}."""
+    if not isinstance(config, dict):  # rejected by the input parser
+        return {}
+    sections = [config, config.get(KEY.CONTINUE), config.get(KEY.REG_PARAM)]
+    for key, value in config.items():
+        if str(key).startswith('load_') and isinstance(value, list):
+            sections.extend(value)
+
+    renamed = {}
+    for section in sections:
+        for old in list(section) if isinstance(section, dict) else []:
+            if old in _OLD_TASK_NAMES:
+                renamed[old] = _OLD_TASK_NAMES[old]
+                section[renamed[old]] = section.pop(old)
+
+    records = config.get(KEY.ERROR_RECORD)
+    for old in ('L2_modal', 'Modal_cos'):
+        for record in records if isinstance(records, list) else []:
+            if isinstance(record, list) and record[:1] == [old]:
+                record[0] = renamed[old] = _OLD_TASK_NAMES[old]
+        if str(config.get(KEY.BEST_METRIC)).startswith(old):
+            new = renamed[old] = _OLD_TASK_NAMES[old]
+            config[KEY.BEST_METRIC] = config[KEY.BEST_METRIC].replace(old, new)
+    return renamed
+
+
+def rename_modal_optimizer_state(optimizer_state_dict):
+    """Muon state of a task block: 'modal_exp_avg' -> 'task_exp_avg', ..."""
+    for state in (optimizer_state_dict or {}).get('state', {}).values():
+        for old in [k for k in state if k.startswith('modal_')]:
+            state['task' + old[len('modal'):]] = state.pop(old)
+    return optimizer_state_dict
+
+
+def reject_modal(kwargs):
+    if 'modal' in kwargs:
+        raise TypeError("keyword 'modal' is renamed to 'task'")
+
+
+def _raise_modal(*_):
+    raise AttributeError("'modal' is renamed to 'task', which is set at creation")
+
+
+modal_attribute = property(_raise_modal, _raise_modal)
+
+
+def renamed_to(new):
+    """argparse type of an old option: exit with its new name."""
+
+    def reject(_):
+        raise argparse.ArgumentTypeError(f'renamed to {new}')
+
+    return reject
 
 
 def version_tuple(v1):
@@ -16,6 +98,7 @@ def version_tuple(v1):
 
 
 def patch_old_config(config):
+    rename_modal_config(config)
     version = config.get('version', None)
     if not version:
         raise ValueError('No version found in config')

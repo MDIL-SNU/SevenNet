@@ -3,6 +3,7 @@ import os
 
 import torch
 
+import sevenn.scripts.backward_compatibility as compat
 from sevenn._const import DEFAULT_RADIAL_TABLE_R_MIN
 
 description_get_model = (
@@ -39,9 +40,12 @@ def add_args(parser):
     )
     ag.add_argument(
         '-m',
-        '--modal',
-        help='Modality of multi-modal model',
+        '--task',
+        help='Task of multi-task model',
         type=str,
+    )
+    ag.add_argument(
+        '--modal', type=compat.renamed_to('--task'), help=argparse.SUPPRESS
     )
     ag.add_argument(
         '-flashTP',
@@ -77,7 +81,6 @@ def add_args(parser):
     )
     for name, help_text in (
         ('cuda_graph', 'Replay the model on one CUDA MPI rank.'),
-        ('ghost_folding', 'Fold ghost atoms onto local owners on one CUDA rank.'),
         ('fused', 'Use fused LunaTP kernels.'),
         ('radial_table', 'Interpolate radial weights with cubic Hermite tables.'),
     ):
@@ -96,6 +99,10 @@ def add_args(parser):
         '--radial_r_min', type=float,
         help=f'First knot in angstroms (default: {DEFAULT_RADIAL_TABLE_R_MIN:.2f}).',
     )
+    ag.add_argument(
+        '--species_widths', nargs='+', type=int, default=(),
+        help='Build the LunaTP kernels for runs with these numbers of elements.',
+    )
 
 
 def run(args):
@@ -105,27 +112,26 @@ def run(args):
     output_prefix = args.output_prefix
     get_parallel = args.get_parallel
     get_serial = not get_parallel
-    modal = args.modal
+    task = args.task
     use_flash = args.enable_flash
     use_cueq = args.enable_cueq
     use_oeq = args.enable_oeq
     use_lunatp = args.enable_lunatp
     use_mliap = args.use_mliap
     cuda_graph = args.cuda_graph
-    ghost_folding = args.ghost_folding
     radial_table = args.radial_table
     fused = args.fused
     mliap_options = any(
         value is not None for value in (
-            cuda_graph, ghost_folding, fused, radial_table,
+            cuda_graph, fused, radial_table,
             args.radial_knots, args.radial_r_min,
         )
     )
 
     if args.compact_checkpoint:
         if any((
-            get_parallel, modal, use_flash, use_cueq, use_oeq, use_lunatp,
-            use_mliap, mliap_options,
+            get_parallel, task, use_flash, use_cueq, use_oeq, use_lunatp,
+            use_mliap, mliap_options, args.species_widths,
         )):
             raise ValueError(
                 '--compact_checkpoint writes a backend-independent .pth'
@@ -171,6 +177,8 @@ def run(args):
         raise ValueError('These acceleration options require --use_mliap.')
     if fused and not use_lunatp:
         raise ValueError('fused needs LunaTP (--enable_lunatp).')
+    if args.species_widths and not (use_mliap and use_lunatp):
+        raise ValueError('species_widths needs --use_mliap and --enable_lunatp.')
 
     if use_mliap and get_parallel:
         raise ValueError(
@@ -195,9 +203,9 @@ def run(args):
         from sevenn.scripts.deploy import deploy, deploy_parallel
 
         if get_serial:
-            deploy(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy(checkpoint_path, output_prefix, task, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
         else:
-            deploy_parallel(checkpoint_path, output_prefix, modal, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
+            deploy_parallel(checkpoint_path, output_prefix, task, use_flash=use_flash, use_oeq=use_oeq)  # noqa: E501
     else:
         from sevenn import mliap
 
@@ -211,18 +219,19 @@ def run(args):
 
         mliap_module = mliap.SevenNetMLIAPWrapper(
             model_path=checkpoint,
-            modal=modal,
+            task=task,
             use_cueq=use_cueq,
             use_flash=use_flash,
             use_oeq=use_oeq,
             use_lunatp=use_lunatp,
             use_cuda_graph=cuda_graph,
-            use_ghost_folding=ghost_folding,
             use_radial_table=radial_table,
             use_fused=fused,
             radial_knots=args.radial_knots,
             radial_r_min=args.radial_r_min,
         )
+        if use_lunatp:
+            mliap_module.precompile(args.species_widths)
         torch.save(mliap_module, output_prefix)
 
 

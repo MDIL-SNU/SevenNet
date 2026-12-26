@@ -54,7 +54,7 @@ class Trainer:
 
         if distributed:
             local_rank = int(os.environ['LOCAL_RANK'])
-            self.rank = local_rank
+            self.rank = dist.get_rank()
             if distributed_backend == 'nccl':
                 device = torch.device('cuda', local_rank)
                 self.model = DDP(model.to(device), device_ids=[device])
@@ -88,6 +88,7 @@ class Trainer:
             self.scheduler = None
         self.loss_functions = loss_functions
         self.grad_clip_norm_th = grad_clip_norm_th
+        self._norms: List[torch.Tensor] = []
 
     @staticmethod
     def from_config(
@@ -172,25 +173,15 @@ class Trainer:
 
         for _, batch in enumerate(loader):
             if is_train:
-                self.optimizer.zero_grad()
+                self.train_one_batch(batch, error_recorder)
+                continue
             batch = batch.to(self.device, non_blocking=True)
             output = self.model(batch)
             if error_recorder is not None:
                 error_recorder.update(output, model=_model)
-            if is_train:
-                total_loss = torch.tensor([0.0], device=self.device)
-                for loss_def, w in self.loss_functions:
-                    indv_loss = loss_def.get_loss(output, _model)
-                    if indv_loss is not None:
-                        total_loss += indv_loss * w
-                total_loss.backward()
-                if self.grad_clip_norm_th is not None:
-                    torch.nn.utils.clip_grad_norm_(
-                        self.model.parameters(),
-                        max_norm=self.grad_clip_norm_th,
-                    )
-                self.optimizer.step()  # DDP syncs weight here
 
+        if is_train:
+            self.print_clipping()
         if self.distributed and error_recorder is not None:
             self.recorder_all_reduce(error_recorder)
 
@@ -212,12 +203,14 @@ class Trainer:
         output = self.model(batch)
         _model = self.model if not self.distributed else self.model.module
 
+        losses, total_loss = {}, 0.0
+        for loss_def, w in self.loss_functions:
+            losses[loss_def.name] = loss_def.get_loss(output, _model)
+            total_loss = total_loss + losses[loss_def.name] * w
+        output[KEY.LOSS] = losses  # read by the recorder
+
         if error_recorder is not None:
             error_recorder.update(output, model=_model)
-
-        total_loss = torch.tensor([0.0], device=self.device)
-        for loss_def, w in self.loss_functions:
-            total_loss += loss_def.get_loss(output, _model) * w
 
         total_loss.backward()
 
@@ -227,12 +220,21 @@ class Trainer:
                 self.model.parameters(),
                 max_norm=self.grad_clip_norm_th,
             )
+            self._norms.append(norm)
+            if len(self._norms) == 32:  # in blocks: reading a norm syncs the host
+                self.print_clipping()
+        self.optimizer.step()
+
+    def print_clipping(self) -> None:
+        """Print and clear the gradient norms clipped since the last call"""
+        norms = torch.stack(self._norms).tolist() if self._norms else []
+        self._norms = []
+        for norm in norms:
             if norm > self.grad_clip_norm_th and self.rank == 0:
                 print(
                     f'[Clipping] Grad norm {norm:.2f} into {self.grad_clip_norm_th}',
                     flush=True,
                 )
-        self.optimizer.step()
 
     def scheduler_step(self, metric: Optional[float] = None) -> None:
         if self.scheduler is None:

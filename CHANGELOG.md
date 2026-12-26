@@ -9,7 +9,10 @@ All notable changes to this project will be documented in this file.
 - Dataset type: `aselmdb`, `custom`
 - SevenNet-Nano checkpoints for `7net-nano-4.5`, `7net-nano-5.0`, `7net-nano-5.5`, and `7net-nano-6.0`
 - Support LunaTP (`enable_lunatp`, LunaEquivariance 0.3.0). LAMMPS through ML-IAP only.
-- LunaTP kernels compile in parallel processes when a model is built (`SEVENNET_LUNATP_PRECOMPILE_WORKERS`, `0` to turn off)
+- LunaTP kernels compile in parallel before the first calculation (`SEVENNET_LUNATP_PRECOMPILE_WORKERS`, `0` to turn off)
+- `sevenn inference` reads `.aselmdb` and `.lmdb` targets; `--sequence` selects rows from a `.npy` file
+- `data.valid_loader_kwargs` overrides `loader_kwargs` for validation loaders
+- Multi-node DDP training; `SEVENN_DIST_TIMEOUT_MIN` sets the collective timeout (default 30)
 - Hybrid Muon optimizer (`optimizer: muon`): Muon for e3nn linear and radial weight matrices, auxiliary Adam for the rest
 - CUDA Graph replay defaults on for compatible CUDA runs in ASE and single-rank ML-IAP. FlashTP uses eager execution.
 - Supported CUDA LunaTP models use fused inference kernels by default in ASE and in both single- and multi-rank ML-IAP.
@@ -17,6 +20,11 @@ All notable changes to this project will be documented in this file.
 - `SEVENN_MLIAP_MEMORY_REPORT=1` reports peak Torch GPU memory. `SEVENN_CUDA_MEMORY_FRACTION` limits per-process allocation.
 
 ### Changed
+- **[Breaking]** "modal" is renamed to "task" in input keys, options, keywords and Python names. Old names are rejected; checkpoints and ML-IAP potentials of earlier versions are still read.
+- **[Breaking]** The task of a calculator or ML-IAP potential is fixed at creation; assigning `task` later raises an error.
+- ML-IAP ghost handling follows the number of MPI ranks.
+- ASE, ML-IAP, TorchSim and ALCHEMI share one inference preparation (`sevenn.nn.inference_prepare`) with the same options and defaults.
+- Training no longer syncs with the GPU every step
 - The default dtype of the rescale layer is changed to double precision. Use the `SEVENN_SHIFT_SCALE_DTYPE` environment variable for backward single-precision compatibility.
 - The recommended LAMMPS ML-IAP version is bumped to `stable_22Jul2025_update4`.
 
@@ -25,6 +33,7 @@ All notable changes to this project will be documented in this file.
 - `D3Calculator()` segfault bug when reusing the calculator within different sized `Atoms`.
 - Fix incorrect LAMMPS species mapping when checkpoint type map keys are out of index order. Redeploy affected models.
 - Fix FlashTP shared library loading in LAMMPS.
+- Multi-node DDP training writes checkpoints from global rank 0 only.
 
 
 ## [0.13.0]

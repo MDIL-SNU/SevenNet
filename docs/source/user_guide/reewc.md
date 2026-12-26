@@ -11,8 +11,8 @@ separately:
   `lambda/2 * sum_i F_i (theta_i - theta*_i)^2` that anchors parameters to their
   pre-fine-tuning values `theta*`, weighted by a precomputed Fisher matrix `F`.
 
-reEWC is for **single-modal** models (e.g. SevenNet-0, SevenNet-Nano). Multi-fidelity
-(modal) models are not supported yet.
+reEWC is for **single-task** models (e.g. SevenNet-0, SevenNet-Nano). Multi-fidelity
+(multi-task) models are not supported yet.
 
 ## Getting started
 

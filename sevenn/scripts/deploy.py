@@ -16,7 +16,7 @@ from sevenn.util import load_checkpoint, warn_no_tp_accelerator
 def deploy(
     checkpoint: Union[pathlib.Path, str],
     fname='deployed_serial.pt',
-    modal: Optional[str] = None,
+    task: Optional[str] = None,
     use_flash: bool = False,
     use_oeq: bool = False,
 ) -> None:
@@ -39,11 +39,11 @@ def deploy(
     if hasattr(model, 'eval_type_map'):
         setattr(model, 'eval_type_map', False)
 
-    if modal:
-        model.prepare_modal_deploy(modal)
-    elif model.modal_map is not None and len(model.modal_map) >= 1:
+    if task:
+        model.prepare_task_deploy(task)
+    elif model.task_map is not None and len(model.task_map) >= 1:
         raise ValueError(
-            f'Modal is not given. It has: {list(model.modal_map.keys())}'
+            f'Task is not given. It has: {list(model.task_map.keys())}'
         )
 
     model.set_is_batch_data(False)
@@ -79,7 +79,7 @@ def deploy(
 def deploy_parallel(
     checkpoint: Union[pathlib.Path, str],
     fname='deployed_parallel',
-    modal: Optional[str] = None,
+    task: Optional[str] = None,
     use_flash: bool = False,
     use_oeq: bool = False,
 ) -> None:
@@ -129,11 +129,11 @@ def deploy_parallel(
         # Ensure all values are inserted
         assert len(missing) == 0 or use_flash or use_oeq, missing
 
-    if modal:
-        model_list[0].prepare_modal_deploy(modal)
-    elif model.modal_map is not None and len(model.modal_map) >= 1:
+    if task:
+        model_list[0].prepare_task_deploy(task)
+    elif model.task_map is not None and len(model.task_map) >= 1:
         raise ValueError(
-            f'Modal is not given. It has: {list(model_list[0].modal_map.keys())}'
+            f'Task is not given. It has: {list(model_list[0].task_map.keys())}'
         )
 
     # prepare some extra information for MD

@@ -22,8 +22,8 @@ class IrrepsLinear(nn.Module):
         irreps_out: Irreps,
         data_key_in: str,
         data_key_out: Optional[str] = None,
-        data_key_modal_attr: str = KEY.MODAL_ATTR,
-        num_modalities: int = 0,
+        data_key_task_attr: str = KEY.TASK_ATTR,
+        num_tasks: int = 0,
         lazy_layer_instantiate: bool = True,
         **linear_kwargs,
     ) -> None:
@@ -33,23 +33,23 @@ class IrrepsLinear(nn.Module):
             self.key_output = data_key_in
         else:
             self.key_output = data_key_out
-        self.key_modal_attr = data_key_modal_attr
+        self.key_task_attr = data_key_task_attr
 
-        self._irreps_in_wo_modal = irreps_in
+        self._irreps_in_wo_task = irreps_in
         self.irreps_in = irreps_in
         self.irreps_out = irreps_out
         self.linear_kwargs = linear_kwargs
 
         self.linear = None
         self.layer_instantiated = False
-        self.num_modalities = num_modalities
+        self.num_tasks = num_tasks
         self._is_batch_data = True
 
         # use getter setter
         self.linear_cls = Linear
 
-        if num_modalities > 1:  # in case of multi-modal
-            self.set_num_modalities(num_modalities)
+        if num_tasks > 1:  # in case of multi-task
+            self.set_num_tasks(num_tasks)
 
         if not lazy_layer_instantiate:
             self.instantiate()
@@ -62,39 +62,39 @@ class IrrepsLinear(nn.Module):
         )
         self.layer_instantiated = True
 
-    def set_num_modalities(self, num_modalities: int) -> None:
+    def set_num_tasks(self, num_tasks: int) -> None:
         if self.layer_instantiated:
-            raise ValueError('Layer already instantiated, can not change modalities')
-        irreps_in = self._irreps_in_wo_modal + Irreps(f'{num_modalities}x0e')
-        self.num_modalities = num_modalities
+            raise ValueError('Layer already instantiated, can not change tasks')
+        irreps_in = self._irreps_in_wo_task + Irreps(f'{num_tasks}x0e')
+        self.num_tasks = num_tasks
         self.irreps_in = irreps_in
 
-    def _patch_modal_to_data(self, data: AtomGraphDataType) -> AtomGraphDataType:
+    def _patch_task_to_data(self, data: AtomGraphDataType) -> AtomGraphDataType:
         if self._is_batch_data:
             batch = data[KEY.BATCH]
-            batch_modality_onehot = data[self.key_modal_attr].reshape(
-                -1, self.num_modalities
+            batch_task_onehot = data[self.key_task_attr].reshape(
+                -1, self.num_tasks
             )
-            batch_modality_onehot = batch_modality_onehot.type(
+            batch_task_onehot = batch_task_onehot.type(
                 data[self.key_input].dtype
             )
             data[self.key_input] = torch.cat(
-                [data[self.key_input], batch_modality_onehot[batch]], dim=1
+                [data[self.key_input], batch_task_onehot[batch]], dim=1
             )
         else:
-            modality_onehot = data[self.key_modal_attr].expand(
+            task_onehot = data[self.key_task_attr].expand(
                 len(data[self.key_input]), -1
             )
-            modality_onehot = modality_onehot.type(data[self.key_input].dtype)
+            task_onehot = task_onehot.type(data[self.key_input].dtype)
             data[self.key_input] = torch.cat(
-                [data[self.key_input], modality_onehot], dim=1
+                [data[self.key_input], task_onehot], dim=1
             )
         return data
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         assert self.linear is not None, 'Layer is not instantiated'
-        if self.num_modalities > 1:
-            data = self._patch_modal_to_data(data)
+        if self.num_tasks > 1:
+            data = self._patch_task_to_data(data)
 
         data[self.key_output] = self.linear(data[self.key_input])
         return data
@@ -127,7 +127,7 @@ class AtomReduce(nn.Module):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         if self._is_batch_data:
             src = data[self.key_input].squeeze(1)
-            size = int(data[KEY.BATCH].max()) + 1
+            size = data[KEY.CELL_VOLUME].shape[0]  # no host sync
             output = torch.zeros(
                 (size),
                 dtype=src.dtype,

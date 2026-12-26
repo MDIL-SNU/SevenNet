@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,8 +12,8 @@ from torch_geometric.loader.dataloader import Collater
 import sevenn._keys as key
 from sevenn.atom_graph_data import AtomGraphData
 from sevenn.batch_d3 import BatchD3
-from sevenn.nn.radial_table import supports_radial_table, tabulate_radial
-from sevenn.util import load_checkpoint
+from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
+from sevenn.scripts.backward_compatibility import modal_attribute
 
 try:
     import torch_sim as ts
@@ -31,31 +30,6 @@ if TYPE_CHECKING:
     from sevenn.nn.sequential import AtomGraphSequential
 
 
-def _validate(model: AtomGraphSequential, modal: str) -> None:
-    if not model.type_map:
-        msg = 'type_map is missing'
-        raise ValueError(msg)
-
-    if model.cutoff == 0.0:
-        msg = 'Model cutoff seems not initialized'
-        raise ValueError(msg)
-
-    modal_map = model.modal_map
-    if modal_map:
-        modal_ava = list(modal_map)
-        if not modal:
-            msg = f'modal argument missing (avail: {modal_ava})'
-            raise ValueError(msg)
-        if modal not in modal_ava:
-            msg = f'unknown modal {modal} (not in {modal_ava})'
-            raise ValueError(msg)
-    elif not model.modal_map and modal:
-        warnings.warn(
-            f'modal={modal} is ignored as model has no modal_map',
-            stacklevel=2,
-        )
-
-
 class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
     """Computes atomistic energies, forces and stresses using an SevenNet model.
 
@@ -65,16 +39,18 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
     predictions.
 
     Examples:
-        >>> model = SevenNetModel(model='7net-omni', modal='mpa')
+        >>> model = SevenNetModel(model='7net-omni', task='mpa')
         >>> results = model(state)
 
     """
+
+    modal = modal_attribute
 
     def __init__(
         self,
         model: AtomGraphSequential | str | Path,
         *,  # force remaining arguments to be keyword-only
-        modal: str | None = None,
+        task: str | None = None,
         neighbor_list_fn: Callable | None = None,
         enable_cueq: bool = False,
         enable_flash: bool = False,
@@ -95,7 +71,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
             model (str | Path | AtomGraphSequential): The SevenNet model to wrap.
                 Accepts either 1) a path to a checkpoint file, 2) a model instance,
                 or 3) a pretrained model name.
-            modal (str | None): modal (fidelity) if given model is multi-modal model.
+            task (str | None): task (fidelity) if given model is multi-task model.
                 for 7net-mf-ompa, it should be one of 'mpa' (MPtrj + sAlex) or
                 'omat24' (OMat24).
             enable_cueq (bool): Enable cuEquivariance backend.
@@ -114,8 +90,8 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
         Raises:
             ImportError: if torch_sim is not installed
             ValueError: the model doesn't have a cutoff
-            ValueError: the model has a modal_map but modal is not given
-            ValueError: the modal given is not in the modal_map
+            ValueError: the model has a task_map but task is not given
+            ValueError: the task given is not in the task_map
             ValueError: the model doesn't have a type_map
 
         """
@@ -130,53 +106,40 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
 
         super().__init__()
 
-        if isinstance(device, str):
-            if device == 'auto':
-                self._device = torch.device(
-                    'cuda' if torch.cuda.is_available() else 'cpu'
-                )
-            else:
-                self._device = torch.device(device)
-        else:
-            self._device = device
-
         if dtype is not torch.float32:
             raise ValueError(
                 f'SevenNet currently only supports {torch.float32}, but '
                 + f'received different dtype: {dtype}'
             )
 
-        if isinstance(model, (str, Path)):
-            cp = load_checkpoint(model).compact_for_inference()
-            model = cp.build_model(
-                enable_flash=enable_flash,
+        prepared = prepare_inference(
+            model,
+            InferenceOptions(
                 enable_cueq=enable_cueq,
+                enable_flash=enable_flash,
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
-            )
+                task=task,
+                fused=False,
+                radial_table=None if radial_table else False,
+                cuda_graph=False,
+            ),
+            device,
+            batch=True,
+            convert_instance=True,
+        )
 
-        _validate(model, modal)
-
-        model.eval_type_map = torch.tensor(data=True)
-
+        self._device = prepared.device
         self._dtype = dtype
         self._memory_scales_with = 'n_atoms_x_density'
         self._compute_stress = True
         self._compute_forces = True
 
-        model.set_is_batch_data(True)
-        model_loaded = model
-        self.cutoff = torch.tensor(model.cutoff)
+        self.model = prepared.model
+        self.cutoff = torch.tensor(self.model.cutoff)
         self.neighbor_list_fn = neighbor_list_fn
-
-        self.model = model_loaded
-        self.modal = modal
-        self.type_map = model.type_map
-
-        self.model = model.to(self._device)
-        self.model = self.model.eval()
-        if radial_table and supports_radial_table(self.model):
-            tabulate_radial(self.model)
+        self.task = task
+        self.type_map = prepared.type_map
 
         self.implemented_properties = ['energy', 'forces', 'stress']
 
@@ -267,7 +230,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
                 key.CELL_SHIFT: unit_shifts_sys,
                 key.CELL_VOLUME: vol,
                 key.NUM_ATOMS: torch.tensor(len(atomic_nums), device=self._device),
-                key.DATA_MODALITY: self.modal,
+                key.DATA_TASK: self.task,
             }
             data[key.INFO] = {}
 
@@ -324,7 +287,7 @@ class SevenNetD3Model(ModelInterface):
         self,
         model: AtomGraphSequential | str | Path,
         *,
-        modal: str | None = None,
+        task: str | None = None,
         enable_cueq: bool = False,
         enable_flash: bool = False,
         enable_oeq: bool = False,
@@ -349,7 +312,7 @@ class SevenNetD3Model(ModelInterface):
 
         self.sevennet = SevenNetModel(
             model,
-            modal=modal,
+            task=task,
             enable_cueq=enable_cueq,
             enable_flash=enable_flash,
             enable_oeq=enable_oeq,

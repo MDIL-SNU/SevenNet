@@ -21,7 +21,7 @@ pip install sevenn[torchsim]
 ```python
 from sevenn.torchsim import SevenNetModel
 
-model = SevenNetModel(model="7net-omni", modal="mpa")
+model = SevenNetModel(model="7net-omni", task="mpa")
 ```
 
 When loading a checkpoint, select a [tensor product accelerator](./accelerator.md)
@@ -30,7 +30,7 @@ with `enable_cueq=True` for cuEquivariance, `enable_flash=True` for FlashTP,
 (experimental).
 
 ```python
-model = SevenNetModel(model="7net-omni", modal="mpa", enable_lunatp=True)
+model = SevenNetModel(model="7net-omni", task="mpa", enable_lunatp=True)
 ```
 
 The `device` parameter defaults to `auto` (CUDA if available, otherwise CPU).
@@ -70,7 +70,7 @@ relaxed_state = ts.optimize(
 ```python
 from sevenn.torchsim import SevenNetD3Model
 
-model = SevenNetD3Model(model="7net-omni", modal="mpa", **d3_kwargs)
+model = SevenNetD3Model(model="7net-omni", task="mpa", **d3_kwargs)
 
 final_state = ts.integrate(
     system=[atoms] * 10,
@@ -96,10 +96,10 @@ The `auto` heuristic exists because the two paths have different trade-offs: the
 
 ```python
 # Always use the batched CUDA kernel
-model = SevenNetD3Model(model="7net-omni", modal="mpa", d3_mode="batch")
+model = SevenNetD3Model(model="7net-omni", task="mpa", d3_mode="batch")
 
 # Auto, but switch to batched D3 only above 8 systems
 model = SevenNetD3Model(
-    model="7net-omni", modal="mpa", d3_mode="auto", d3_batch_threshold=8,
+    model="7net-omni", task="mpa", d3_mode="auto", d3_batch_threshold=8,
 )
 ```

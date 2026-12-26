@@ -132,22 +132,24 @@ True
 ```
 
 ### Kernel compilation
-Building a LunaTP model compiles its kernels in parallel processes (default: min(16, available CPUs)) before the first calculation. Inference precompilation covers plain LunaTP, fusion with exact or tabulated radial weights, and ML-IAP CUDA Graph preparation. It also builds the standalone CUDA radial table when CuPy is installed. The cache depends on the Python environment, `LD_LIBRARY_PATH`, and the GPU architecture.
+A LunaTP calculator or ML-IAP potential compiles the kernels it uses in parallel (default: min(16, available CPUs) compilers): those of its options when the model is prepared, and those of its modules at the first structure when fused inference specializes the model for the species. It also builds the standalone CUDA radial table when CuPy is installed. The cache (`LUNAEQ_CACHE_DIR`) depends on the Python and PyTorch versions, the compilers, and the GPU architecture. Kernels built with `python` are reused by LAMMPS.
 
-`SEVENNET_LUNATP_PRECOMPILE_WORKERS` sets the number of processes. Set it to `0` to compile kernels at first use. `sevenn train` also compiles the kernels for training with force and stress losses.
+`SEVENNET_LUNATP_PRECOMPILE_WORKERS` sets the number of compilers. Set it to `0` to compile kernels at first use. `sevenn train` also compiles the kernels for training with force and stress losses.
 
-`sevenn lunatp_precompile` compiles the kernels of a checkpoint ahead of time, for example on a node other than the one of the later calculations:
+`sevenn lunatp_precompile` compiles the kernels of a checkpoint ahead of time, for example on a node other than the one of the later calculations. It covers every inference option: plain LunaTP, fusion with exact or tabulated radial weights, and ML-IAP CUDA Graph preparation.
 ```bash
 sevenn lunatp_precompile 7net-omni           # kernels for inference (energy, forces, stress)
 sevenn lunatp_precompile 7net-omni --train   # also the kernels for training with force and stress losses
 ```
-`--max_workers` sets the number of parallel processes.
+`--max_workers` sets the number of compilers. `--wide` also builds the fused kernels with 64-bit offsets, which are otherwise compiled when a system needs them.
+
+`sevenn get_model --use_mliap --enable_lunatp` compiles the kernels of the deployed potential, with its options, for one and for several MPI ranks.
 
 For tensor-product self-connections, fused inference builds kernels in parallel
 the first time it sees a new number of species. Later calculations reuse those
-kernels for any combination of the same size. Use `--species_widths 3 6` to
-prepare widths ahead of simulation or `--all_species_widths` to prepare all of
-them.
+kernels for any combination of the same size. Use `--species_widths 3 6` with
+either command to prepare widths ahead of simulation, or `--all_species_widths`
+with `sevenn lunatp_precompile` to prepare all of them.
 
 ### Fused inference and radial interpolation
 
@@ -156,6 +158,15 @@ and force backpropagation. They can use exact radial MLP weights or cubic
 Hermite interpolation. Interpolation also works as a separate radial operation.
 The default grid starts at 0 Å and uses 0.002 Å spacing.
 With a positive first knot, shorter distances use cubic extrapolation.
+
+ASE, LAMMPS ML-IAP, TorchSim and ALCHEMI share these defaults:
+
+- Radial interpolation for compatible models built from a checkpoint.
+- Fused kernels for LunaTP checkpoints on CUDA (ASE and ML-IAP).
+- CUDA Graph replay in ASE and single-rank ML-IAP, except with FlashTP.
+
+On CUDA, a radial table outside the fused kernels uses a CuPy kernel when
+CuPy is installed.
 
 See the [ASE](./ase_calculator.md#accelerating-inference) and
 [ML-IAP](./lammps_mliap.md) options for disabling or configuring these paths.

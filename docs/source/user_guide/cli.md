@@ -10,7 +10,7 @@ With the `sevenn preset` command, the input file setting the training parameters
 sevenn preset {preset keyword} > input.yaml
 ```
 
-Available preset keywords are: `base`, `fine_tune`, `multi_modal`, `sevennet-0`, and `sevennet-l3i5`.
+Available preset keywords are: `base`, `fine_tune`, `multi_task`, `sevennet-0`, and `sevennet-l3i5`.
 Check comments in the preset YAML files for explanations. For fine-tuning, be aware that most model hyperparameters cannot be modified unless explicitly indicated.
 To reuse a preprocessed training set, you can specify `sevenn_data/${dataset_name}.pt` for the `load_trainset_path:` in the `input.yaml`.
 
@@ -62,6 +62,7 @@ sevenn inference checkpoint_best.pth path_to_my_structures/*
 ```
 
 This will create the `inference_results` directory, where CSV files contain predicted energy, force, stress, and their references (if available).
+Targets can also be `.aselmdb` or `.lmdb` files, or directories of them; `--sequence rows.npy` then selects rows by index.
 See `sevenn inference --help` for more information.
 
 
@@ -80,7 +81,7 @@ sevenn get_model \
     {pretrained_name or checkpoint_path} \
     {--use_mliap} \  # For LAMMPS ML-IAP use.
     {--enable_flash | --enable_cueq | --enable_oeq} \  # For accelerators.
-    {--modal {task_name}} \  # Required when using multi-fidelity model
+    {--task {task_name}} \  # Required when using multi-fidelity model
     {--get_parallel}  # For parallel MD simulations
 ```
 
@@ -114,17 +115,17 @@ sevenn get_model 7net-0 --enable_flash
 # deyploy 7net-0 with flashTP enabled for LAMMPS ML-IAP interface
 sevenn get_model 7net-0 --use_mliap --enable_flash
 
-# deyploy 7net-omni with cuEq enabled for LAMMPS ML-IAP interface, mpa modality
-sevenn get_model 7net-Omni --use_mliap --enable_cueq --modal mpa
+# deyploy 7net-omni with cuEq enabled for LAMMPS ML-IAP interface, mpa task
+sevenn get_model 7net-Omni --use_mliap --enable_cueq --task mpa
 
-# deyploy 7net-mf-ompa with parallel for LAMMPS PyTorch interface omat24 modality
-sevenn get_model 7net-mf-ompa --get_parallel --modal omat24
+# deyploy 7net-mf-ompa with parallel for LAMMPS PyTorch interface omat24 task
+sevenn get_model 7net-mf-ompa --get_parallel --task omat24
 ```
 
 (sevenn-cp)=
 ## `sevenn cp`
 
-This is an utility command. You can check model's complexity, metadata, and its modalities (or tasks) at glance.
+This is an utility command. You can check model's complexity, metadata, and its tasks at a glance.
 
 ```bash
 sevenn cp 7net-mf-ompa
@@ -142,5 +143,5 @@ Last epoch                                        None
 Elements                                           119
 cuEquivariance used                              False
 FlashTP used                                     False
-Modality                                   omat24, mpa
+Tasks                                      omat24, mpa
 ```

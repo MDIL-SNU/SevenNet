@@ -60,14 +60,14 @@ _ERROR_TYPES = {
         'coeff': 160.21766208,
         'vdim': 6,
     },
-    'L2_modal': {
-        'name': 'L2_modal',
+    'L2_task': {
+        'name': 'L2_task',
         'ref_key': None,
         'pred_key': None,
         'unit': None,
     },
-    'Modal_cos': {
-        'name': 'Modal_cos',
+    'Task_cos': {
+        'name': 'Task_cos',
         'ref_key': None,
         'pred_key': None,
         'unit': None,
@@ -95,10 +95,18 @@ class AverageNumber:
         self._sum = 0.0
         self._count = 0
 
-    def update(self, values: Union[torch.Tensor, float]) -> None:
+    def update(
+        self,
+        values: Union[torch.Tensor, float],
+        count: Optional[torch.Tensor] = None,
+    ) -> None:
         if isinstance(values, torch.Tensor):
-            self._sum += values.sum().item()
-            self._count += values.numel()
+            # kept on the device until get, no host sync per step
+            total = values.detach().sum()
+            if total.device.type != 'mps':  # has no float64
+                total = total.double()
+            self._sum = self._sum + total
+            self._count = self._count + (values.numel() if count is None else count)
         elif isinstance(values, float):
             self._sum += values
             self._count += 1
@@ -106,8 +114,8 @@ class AverageNumber:
             raise ValueError(f'Unsupported type: {type(values)}')
 
     def _ddp_reduce(self, device):
-        _sum = torch.tensor(self._sum, device=device)
-        _count = torch.tensor(self._count, device=device)
+        _sum = torch.as_tensor(self._sum, dtype=torch.float64, device=device)
+        _count = torch.as_tensor(self._count, device=device)
         dist.all_reduce(_sum, op=dist.ReduceOp.SUM)
         dist.all_reduce(_count, op=dist.ReduceOp.SUM)
         self._sum = _sum.item()
@@ -116,7 +124,7 @@ class AverageNumber:
     def get(self) -> float:
         if self._count == 0:
             return torch.nan
-        return self._sum / self._count
+        return float(self._sum / self._count)
 
 
 class ErrorMetric:
@@ -125,6 +133,8 @@ class ErrorMetric:
     Always average error by # of structures,
     Designed to collect errors in the middle of iteration (by AverageNumber)
     """
+
+    vdim = 1
 
     def __init__(
         self,
@@ -149,10 +159,15 @@ class ErrorMetric:
     def update(
         self, output: 'AtomGraphData', model: Optional[Callable] = None
     ) -> None:
-        raise NotImplementedError
+        y_ref, y_pred = self._retrieve(output, drop_unlabeled=False)
+        y_ref, y_pred = y_ref.reshape(-1), y_pred.reshape(-1)
+        # masked, not dropped: boolean indexing syncs the host
+        labeled = ~(torch.isnan(y_ref) & self.ignore_unlabeled)
+        err = torch.where(labeled, self._se(y_ref, y_pred), 0.0)
+        self.value.update(err, labeled.sum() // self.vdim)
 
     def _retrieve(
-        self, output: 'AtomGraphData'
+        self, output: 'AtomGraphData', drop_unlabeled: bool = True
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         y_ref = output[self.ref_key] * self.coeff
         y_pred = output[self.pred_key] * self.coeff
@@ -161,7 +176,7 @@ class ErrorMetric:
             natoms = output[KEY.NUM_ATOMS]
             y_ref = y_ref / natoms
             y_pred = y_pred / natoms
-        if self.ignore_unlabeled:
+        if self.ignore_unlabeled and drop_unlabeled:
             unlabelled_idx = torch.isnan(y_ref)
             y_ref = y_ref[~unlabelled_idx]
             y_pred = y_pred[~unlabelled_idx]
@@ -196,18 +211,6 @@ class RMSError(ErrorMetric):
         self.vdim = vdim
         self._se = torch.nn.MSELoss(reduction='none')
 
-    def _square_error(
-        self, y_ref: torch.Tensor, y_pred: torch.Tensor, vdim: int
-    ) -> torch.Tensor:
-        return self._se(y_ref.view(-1, vdim), y_pred.view(-1, vdim)).sum(dim=1)
-
-    def update(
-        self, output: 'AtomGraphData', model: Optional[Callable] = None
-    ) -> None:
-        y_ref, y_pred = self._retrieve(output)
-        se = self._square_error(y_ref, y_pred, self.vdim)
-        self.value.update(se)
-
     def get(self) -> float:
         return self.value.get() ** 0.5
 
@@ -222,20 +225,6 @@ class ComponentRMSError(ErrorMetric):
         super().__init__(**kwargs)
         self._se = torch.nn.MSELoss(reduction='none')
 
-    def _square_error(
-        self, y_ref: torch.Tensor, y_pred: torch.Tensor
-    ) -> torch.Tensor:
-        return self._se(y_ref, y_pred)
-
-    def update(
-        self, output: 'AtomGraphData', model: Optional[Callable] = None
-    ) -> None:
-        y_ref, y_pred = self._retrieve(output)
-        y_ref = y_ref.view(-1)
-        y_pred = y_pred.view(-1)
-        se = self._square_error(y_ref, y_pred)
-        self.value.update(se)
-
     def get(self) -> float:
         return self.value.get() ** 0.5
 
@@ -247,20 +236,7 @@ class MAError(ErrorMetric):
 
     def __init__(self, **kwargs) -> None:
         super().__init__(**kwargs)
-
-    def _square_error(
-        self, y_ref: torch.Tensor, y_pred: torch.Tensor
-    ) -> torch.Tensor:
-        return torch.abs(y_ref - y_pred)
-
-    def update(
-        self, output: 'AtomGraphData', model: Optional[Callable] = None
-    ) -> None:
-        y_ref, y_pred = self._retrieve(output)
-        y_ref = y_ref.reshape((-1,))
-        y_pred = y_pred.reshape((-1,))
-        se = self._square_error(y_ref, y_pred)
-        self.value.update(se)
+        self._se = torch.nn.L1Loss(reduction='none')
 
 
 class CustomError(ErrorMetric):
@@ -288,6 +264,8 @@ class LossError(ErrorMetric):
     Error metric that record loss
     """
 
+    scale = 1.0
+
     def __init__(
         self,
         name: str,
@@ -304,8 +282,12 @@ class LossError(ErrorMetric):
     def update(
         self, output: 'AtomGraphData', model: Optional[Callable] = None
     ) -> None:
-        loss = self.loss_def.get_loss(output, model)  # type: ignore
-        self.value.update(loss)  # type: ignore
+        # a training step has computed it already
+        losses = output[KEY.LOSS] if KEY.LOSS in output else {}
+        loss = losses.get(self.loss_def.name)
+        if loss is None:
+            loss = self.loss_def.get_loss(output, model)  # type: ignore
+        self.value.update(self.scale * loss)  # type: ignore
 
 
 class L2RegLogError(LossError):
@@ -313,16 +295,12 @@ class L2RegLogError(LossError):
     Logs (legacy) ||w||^2 of L2 regularization, i.e. 2 * get_loss
     """
 
-    def update(
-        self, output: 'AtomGraphData', model: Optional[Callable] = None
-    ) -> None:
-        loss = 2.0 * self.loss_def.get_loss(output, model)  # type: ignore
-        self.value.update(loss)  # type: ignore
+    scale = 2.0
 
 
-class ModalWeightCosine(ErrorMetric):
+class TaskWeightCosine(ErrorMetric):
     """
-    Cosine similarity between modal weight views.
+    Cosine similarity between task weight views.
     This is an indicator, not a loss.
     """
 
@@ -516,17 +494,17 @@ class ErrorRecorder:
                     )
                 )
                 continue
-            elif err_type == 'Modal_cos':  # special case
-                metric_cls = ModalWeightCosine
+            elif err_type == 'Task_cos':  # special case
+                metric_cls = TaskWeightCosine
                 metric_kwargs['loss_def'], _ = _get_loss_function_from_name(
-                    loss_functions, 'L2_modal'
+                    loss_functions, 'L2_task'
                 )
                 metric_kwargs.pop('unit', None)
                 err_metrics.append(metric_cls(**metric_kwargs))
                 continue
-            elif err_type == 'L2_modal':  # special case
+            elif err_type == 'L2_task':  # special case
                 metric_kwargs['loss_def'], _ = _get_loss_function_from_name(
-                    loss_functions, 'L2_modal'
+                    loss_functions, 'L2_task'
                 )
                 metric_kwargs.pop('unit', None)
                 metric_kwargs['name'] += f'_{metric_name}'

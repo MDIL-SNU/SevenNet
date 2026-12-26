@@ -221,6 +221,80 @@ def test_inference_labeled_w_kwargs(atoms_hfo, tmp_path):
     assert np.allclose(float(per_graph['stress_xy']), 6 * stress_coeff)
 
 
+@pytest.fixture
+def aselmdb_dir(tmp_path, small_lmdb):
+    from sevenn.train.aselmdb_dataset import LMDBDatabase
+
+    atoms_list = ase.io.read(hfo2_path, index=':')
+    for name, rows in {'a': atoms_list, 'nested/b': atoms_list[::-1]}.items():
+        path = tmp_path / 'db' / f'{name}.aselmdb'
+        path.parent.mkdir(exist_ok=True)
+        with LMDBDatabase(path) as db:
+            for atoms in rows:
+                db.write(atoms)
+    return tmp_path / 'db'
+
+
+def _infer(output_dir, *args):
+    cli_args = ['sevenn_inference', '-o', str(output_dir), cp_0_path]
+    cli_args += map(str, args)
+    with mock.patch('sys.argv', cli_args):
+        inference_main()
+    rows = []
+    for name in ['info.csv', 'per_graph.csv']:
+        with open(output_dir / name, 'r') as f:
+            rows.append(list(csv.DictReader(f)))
+    files = [os.path.basename(row['file']) for row in rows[0] if 'file' in row]
+    return files, [float(row['inferred_total_energy']) for row in rows[1]]
+
+
+def test_inference_aselmdb(aselmdb_dir, tmp_path):
+    _, ref = _infer(tmp_path / 'ref', hfo2_path)
+    both = ['a.aselmdb'] * 2 + ['b.aselmdb'] * 2
+
+    files, energy = _infer(tmp_path / 'dir', aselmdb_dir)
+    assert files == both
+    assert np.allclose(energy, ref + ref[::-1])
+
+    files, energy = _infer(
+        tmp_path / 'mixed', aselmdb_dir, hfo2_path, '--kwargs', 'index=-1'
+    )
+    assert files == ['a.aselmdb', 'b.aselmdb', 'hfo2.extxyz']
+    assert np.allclose(energy, [ref[1], ref[0], ref[1]])
+
+    _, energy = _infer(tmp_path / 'graph', aselmdb_dir, '--save_graph')
+    assert np.allclose(energy, ref + ref[::-1])
+    assert (tmp_path / 'graph' / 'sevenn_data' / 'saved_graph.pt').is_file()
+
+    with pytest.raises(TypeError):
+        _infer(tmp_path / 'unknown', aselmdb_dir, '--kwargs', 'unknown=1')
+
+
+def test_inference_aselmdb_sequence(aselmdb_dir, atoms_hfo, tmp_path):
+    from sevenn.train.aselmdb_dataset import LMDBDatabase
+
+    _, ref = _infer(tmp_path / 'ref', hfo2_path)
+    np.save(tmp_path / 'seq.npy', [2, 0])
+    sequence = ['--sequence', tmp_path / 'seq.npy']
+
+    files, energy = _infer(tmp_path / 'seq', aselmdb_dir, *sequence)
+    assert files == ['b.aselmdb', 'a.aselmdb']
+    assert np.allclose(energy, [ref[1], ref[0]])
+
+    with pytest.raises(ValueError, match='sequence'):
+        _infer(tmp_path / 'xyz', hfo2_path, *sequence)
+    with pytest.raises(ValueError, match='sequence'):
+        _infer(tmp_path / 'graph', aselmdb_dir, '--save_graph', *sequence)
+
+    with LMDBDatabase(aselmdb_dir / 'a.aselmdb') as db:
+        db.write(atoms_hfo)  # the third row, unlabeled
+    for args in [[], sequence]:
+        with pytest.raises(ValueError, match='allow_unlabeled'):
+            _infer(tmp_path / 'unlabeled', aselmdb_dir, *args)
+    assert len(_infer(tmp_path / 'au', aselmdb_dir, '-au')[1]) == 5
+    assert len(_infer(tmp_path / 'au_seq', aselmdb_dir, '-au', *sequence)[1]) == 2
+
+
 @pytest.mark.parametrize(
     'preset_name,mode,data_path',
     [
@@ -256,3 +330,47 @@ def test_sevenn_preset(preset_name, mode, data_path, tmp_path):
     assert (tmp_path / 'lc.csv').is_file() or (tmp_path / 'log.csv').is_file()
     assert (tmp_path / 'log.sevenn').is_file()
     assert (tmp_path / 'checkpoint_best.pth').is_file()
+
+
+@pytest.mark.parametrize(
+    'preset_name,mode,train_key',
+    [
+        ('base', 'train_v2', 'load_trainset_path'),
+        ('sevennet-0', 'train_v1', 'load_dataset_path'),
+    ],
+)
+def test_valid_loader_kwargs(preset_name, mode, train_key, tmp_path, monkeypatch):
+    import sevenn.main.sevenn as train_main
+    import sevenn.scripts.train as train_script
+
+    # run() keeps the datasets of earlier tests in this dict
+    config = train_main.global_config.items()
+    config = {k: v for k, v in config if not k.startswith('load_')}
+    monkeypatch.setattr(train_main, 'global_config', config)
+    with open(os.path.join(preset, preset_name + '.yaml'), 'r') as f:
+        cfg = yaml.safe_load(f)
+    cfg['data'].pop('load_testset_path', None)
+    cfg['data'].update({
+        train_key: hfo2_path,
+        'load_validset_path': hfo2_path,
+        'batch_size': 2,
+        'valid_loader_kwargs': {'batch_size': 1},
+    })
+    input_yam = str(tmp_path / 'input.yaml')
+    with open(input_yam, 'w') as f:
+        yaml.dump(cfg, f)
+
+    batch_sizes = []
+
+    def stop(*_):
+        raise InterruptedError
+
+    monkeypatch.setattr(
+        train_script, 'DataLoader', lambda **kw: batch_sizes.append(kw['batch_size'])
+    )
+    monkeypatch.setattr(train_script, 'build_E3_equivariant_model', stop)
+    cli_args = ['sevenn', 'train', '-w', str(tmp_path), '-m', mode, input_yam]
+    monkeypatch.setattr('sys.argv', cli_args)
+    with pytest.raises(InterruptedError):
+        sevenn_main()
+    assert batch_sizes == [2, 1]  # training, validation

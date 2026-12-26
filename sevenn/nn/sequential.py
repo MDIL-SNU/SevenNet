@@ -18,19 +18,19 @@ def _instantiate_modules(modules):
 
 
 @compile_mode('script')
-class _ModalInputPrepare(nn.Module):
+class _TaskInputPrepare(nn.Module):
 
     def __init__(
         self,
-        modal_idx: int
+        task_idx: int
     ):
         super().__init__()
-        self.modal_idx = modal_idx
+        self.task_idx = task_idx
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
-        data[KEY.MODAL_TYPE] = torch.full(
+        data[KEY.TASK_TYPE] = torch.full(
             (),
-            self.modal_idx,
+            self.task_idx,
             dtype=torch.int64,
             device=data['x'].device,
         )
@@ -57,9 +57,9 @@ class AtomGraphSequential(nn.Sequential):
         modules: Dict[str, nn.Module],
         cutoff: float = 0.0,
         type_map: Optional[Dict[int, int]] = None,
-        modal_map: Optional[Dict[str, int]] = None,
+        task_map: Optional[Dict[str, int]] = None,
         eval_type_map: bool = True,
-        eval_modal_map: bool = False,
+        eval_task_map: bool = False,
         data_key_atomic_numbers: str = KEY.ATOMIC_NUMBERS,
         data_key_node_feature: str = KEY.NODE_FEATURE,
         data_key_grad: Optional[str] = None,
@@ -83,10 +83,10 @@ class AtomGraphSequential(nn.Sequential):
             for z, onehot in self.type_map.items():
                 z_to_onehot_tensor[z] = onehot
 
-        if eval_modal_map and modal_map is None:
-            raise ValueError('eval_modal_map is True but modal_map is None')
-        self.eval_modal_map = eval_modal_map
-        self.modal_map = modal_map
+        if eval_task_map and task_map is None:
+            raise ValueError('eval_task_map is True but task_map is None')
+        self.eval_task_map = eval_task_map
+        self.task_map = task_map
 
         self.key_atomic_numbers = data_key_atomic_numbers
         self.key_node_feature = data_key_node_feature
@@ -144,23 +144,23 @@ class AtomGraphSequential(nn.Sequential):
         )
 
     @torch.jit.unused
-    def _eval_modal_map(self, data: AtomGraphDataType):
-        assert self.modal_map is not None
-        # modal_map: dict[str, int]
+    def _eval_task_map(self, data: AtomGraphDataType):
+        assert self.task_map is not None
+        # task_map: dict[str, int]
         device = data[KEY.NODE_FEATURE].device  # also a plain dict
         if not self.is_batch_data:
-            modal_idx = self.modal_map[data[KEY.DATA_MODALITY]]  # type: ignore
+            task_idx = self.task_map[data[KEY.DATA_TASK]]  # type: ignore
             # a fill kernel, not a host-to-device copy (no host sync)
-            data[KEY.MODAL_TYPE] = torch.full(
-                (), modal_idx, dtype=torch.int64, device=device
+            data[KEY.TASK_TYPE] = torch.full(
+                (), task_idx, dtype=torch.int64, device=device
             )
             return
-        modal_idx = [
-            self.modal_map[ii]  # type: ignore
-            for ii in data[KEY.DATA_MODALITY]
+        task_idx = [
+            self.task_map[ii]  # type: ignore
+            for ii in data[KEY.DATA_TASK]
         ]
-        data[KEY.MODAL_TYPE] = torch.tensor(
-            modal_idx, dtype=torch.int64, device=device
+        data[KEY.TASK_TYPE] = torch.tensor(
+            task_idx, dtype=torch.int64, device=device
         )
 
     def _preprocess(self, data: AtomGraphDataType) -> AtomGraphDataType:
@@ -169,21 +169,21 @@ class AtomGraphSequential(nn.Sequential):
             onehot = self._atomic_numbers_to_onehot(atomic_numbers)
             data[self.key_node_feature] = onehot
 
-        if self.eval_modal_map:
-            self._eval_modal_map(data)
+        if self.eval_task_map:
+            self._eval_task_map(data)
 
         if self.key_grad is not None:
             data[self.key_grad].requires_grad_(True)
 
         return data
 
-    def prepare_modal_deploy(self, modal: str):
-        if self.modal_map is None:
+    def prepare_task_deploy(self, task: str):
+        if self.task_map is None:
             return
-        self.eval_modal_map = False
+        self.eval_task_map = False
         self.set_is_batch_data(False)
-        modal_idx = self.modal_map[modal]  # type: ignore
-        self.prepand_module('modal_input_prepare', _ModalInputPrepare(modal_idx))
+        task_idx = self.task_map[task]  # type: ignore
+        self.prepand_module('task_input_prepare', _TaskInputPrepare(task_idx))
 
     def forward(self, input: AtomGraphDataType) -> AtomGraphDataType:
         data = self._preprocess(input)

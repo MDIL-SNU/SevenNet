@@ -7,9 +7,9 @@ import torch
 import sevenn._keys as KEY
 import sevenn.util as util
 from sevenn.logger import Logger
-from sevenn.scripts.convert_model_modality import (
-    append_modality_to_model_dct,
-    get_single_modal_model_dct,
+from sevenn.scripts.convert_model_task import (
+    append_task_to_model_dct,
+    get_single_task_model_dct,
 )
 
 
@@ -69,16 +69,16 @@ def processing_continue_v2(config: Dict[str, Any]):
         + f'This model knows {config[KEY.NUM_SPECIES]} species'
     )
 
-    if config_cp.get(KEY.USE_MODALITY, False) != config.get(KEY.USE_MODALITY):
-        raise ValueError('use_modality is not same. Check sevenn_cp')
+    if config_cp.get(KEY.USE_TASK, False) != config.get(KEY.USE_TASK):
+        raise ValueError('use_task is not same. Check sevenn_cp')
 
-    modal_map = config_cp.get(KEY.MODAL_MAP, None)  # dict | None
-    if modal_map and len(modal_map) > 0:
-        modalities = list(modal_map.keys())
-        log.writeline(f'Multimodal model found: {modalities}')
-        log.writeline('use_modality: True')
-        config[KEY.USE_MODALITY] = True
-        config[KEY.MODAL_MAP] = modal_map
+    task_map = config_cp.get(KEY.TASK_MAP, None)  # dict | None
+    if task_map and len(task_map) > 0:
+        tasks = list(task_map.keys())
+        log.writeline(f'Multitask model found: {tasks}')
+        log.writeline('use_task: True')
+        config[KEY.USE_TASK] = True
+        config[KEY.TASK_MAP] = task_map
 
     from_epoch = checkpoint.epoch or 0
     log.writeline(f'Checkpoint previous epoch was: {from_epoch}')
@@ -229,21 +229,21 @@ def processing_continue(config: Dict[str, Any]):
     config.update({k: config_cp[k] for k in chem_keys})
 
     if (
-        KEY.USE_MODALITY in config_cp.keys() and config_cp[KEY.USE_MODALITY]
-    ):  # checkpoint model is multimodal
+        KEY.USE_TASK in config_cp.keys() and config_cp[KEY.USE_TASK]
+    ):  # checkpoint model is multitask
         config.update(
             {
-                KEY.MODAL_MAP + '_cp': config_cp[KEY.MODAL_MAP],
-                KEY.USE_MODALITY + '_cp': True,
-                KEY.NUM_MODALITIES + '_cp': len(config_cp[KEY.MODAL_MAP]),
+                KEY.TASK_MAP + '_cp': config_cp[KEY.TASK_MAP],
+                KEY.USE_TASK + '_cp': True,
+                KEY.NUM_TASKS + '_cp': len(config_cp[KEY.TASK_MAP]),
             }
         )
     else:
         config.update(
             {
-                KEY.MODAL_MAP + '_cp': {},
-                KEY.USE_MODALITY + '_cp': False,
-                KEY.NUM_MODALITIES + '_cp': 0,
+                KEY.TASK_MAP + '_cp': {},
+                KEY.USE_TASK + '_cp': False,
+                KEY.NUM_TASKS + '_cp': 0,
             }
         )
 
@@ -278,27 +278,27 @@ def processing_continue(config: Dict[str, Any]):
     return state_dicts, start_epoch, init_csv
 
 
-def convert_modality_of_checkpoint_state_dct(config, state_dicts):
+def convert_task_of_checkpoint_state_dct(config, state_dicts):
     # TODO: this requires updating model state dict after seeing dataset
     model_state_dict_cp, optimizer_state_dict_cp, scheduler_state_dict_cp = (
         state_dicts
     )
 
-    if config[KEY.USE_MODALITY]:  # current model is multimodal
-        num_modalities_cp = len(config[KEY.MODAL_MAP + '_cp'])
-        append_modal_length = config[KEY.NUM_MODALITIES] - num_modalities_cp
+    if config[KEY.USE_TASK]:  # current model is multitask
+        num_tasks_cp = len(config[KEY.TASK_MAP + '_cp'])
+        append_task_length = config[KEY.NUM_TASKS] - num_tasks_cp
 
-        model_state_dict_cp = append_modality_to_model_dct(
-            model_state_dict_cp, config, num_modalities_cp, append_modal_length
+        model_state_dict_cp = append_task_to_model_dct(
+            model_state_dict_cp, config, num_tasks_cp, append_task_length
         )
 
-    else:  # current model is single modal
-        if config[KEY.USE_MODALITY + '_cp']:  # checkpoint model is multimodal
-            # change model state dict to single modal, default = "common"
-            model_state_dict_cp = get_single_modal_model_dct(
+    else:  # current model is single task
+        if config[KEY.USE_TASK + '_cp']:  # checkpoint model is multitask
+            # change model state dict to single task, default = "common"
+            model_state_dict_cp = get_single_task_model_dct(
                 model_state_dict_cp,
                 config,
-                config[KEY.DEFAULT_MODAL],
+                config[KEY.DEFAULT_TASK],
                 from_processing_cp=True,
             )
 

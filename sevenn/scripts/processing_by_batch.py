@@ -198,6 +198,7 @@ def processing_by_batch(
                 trainer.scheduler_step(best_val)
 
             if save:
+                trainer.print_clipping()
                 csv_dct = {
                     'epoch': str(epoch),
                     'batch': str(current_batch_idx),
