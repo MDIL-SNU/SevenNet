@@ -315,6 +315,14 @@ def test_run_one_epoch(HfO2_loader):
         assert np.allclose(float(ret2[k]), float(ref2[k]))
 
 
+def test_clipping_is_printed_for_every_step(HfO2_loader, capsys):
+    trainer_args, _, _ = Trainer.args_from_checkpoint(cp_0_path)
+    trainer = Trainer(**trainer_args, grad_clip_norm_th=1e-6, device='cpu')
+    batch = next(iter(HfO2_loader))
+    trainer.run_one_epoch([batch.clone() for _ in range(40)], is_train=True)
+    assert capsys.readouterr().out.count('[Clipping]') == 40
+
+
 def test_muon_optimizer(HfO2_loader, tmp_path):
     from sevenn import __version__
     from sevenn.model_build import build_E3_equivariant_model

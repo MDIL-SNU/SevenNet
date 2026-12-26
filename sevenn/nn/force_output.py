@@ -216,7 +216,7 @@ class ForceStressOutputFromEdge(nn.Module):
 
             if self._is_batch_data:
                 batch = data[KEY.BATCH]  # for deploy, must be defined first
-                nbatch = int(batch.max().cpu().item()) + 1
+                nbatch = data[self.key_cell_volume].shape[0]  # no host sync
                 sout = torch.zeros(
                     (nbatch, 6), dtype=_virial.dtype, device=_virial.device
                 )

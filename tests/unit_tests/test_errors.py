@@ -283,3 +283,26 @@ def test_error_recorder_from_config_and_loss_functions(conf):
                     loss_metric.loss_def.criterion, loss_dict[conf['loss']]
                 )
     assert total_loss_flag
+
+
+@pytest.mark.parametrize('name', ['mse', 'huber', 'l2mae'])
+@pytest.mark.parametrize('reduction', ['mean', 'sum'])
+def test_unlabeled_stress_is_ignored(name, reduction):
+    kwargs = {'prop': 'stress'} if name == 'l2mae' else {}
+    criterion = loss_dict[name](reduction=reduction, **kwargs)
+    loss_f = loss.StressLoss(criterion=criterion)
+    ref, pred = torch.rand((4, 6)), torch.rand((4, 6), requires_grad=True)
+    ref[1] = ref[2] = torch.nan
+    labeled = [0, 3]
+
+    def get(rows):
+        data = {'stress': ref[rows], 'inferred_stress': pred[rows]}
+        value = loss_f.get_loss(data)
+        grad = torch.autograd.grad(value, pred)[0]
+        rmse = erc.RMSError(**erc.get_err_type('Stress'))
+        rmse.update(data)
+        return value, grad, rmse.get()
+
+    for a, b in zip(get([0, 1, 2, 3]), get(labeled)):
+        assert np.allclose(torch.as_tensor(a).detach(), torch.as_tensor(b).detach())
+    assert loss_f.get_loss({'stress': ref[1:3], 'inferred_stress': pred[1:3]}) == 0

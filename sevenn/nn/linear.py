@@ -127,7 +127,7 @@ class AtomReduce(nn.Module):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         if self._is_batch_data:
             src = data[self.key_input].squeeze(1)
-            size = int(data[KEY.BATCH].max()) + 1
+            size = data[KEY.CELL_VOLUME].shape[0]  # no host sync
             output = torch.zeros(
                 (size),
                 dtype=src.dtype,
