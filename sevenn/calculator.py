@@ -290,7 +290,6 @@ class SevenNetCalculator(Calculator):
         self.device = self.prepared.device
         self.type_map = self.prepared.type_map
         self.cutoff = self.prepared.cutoff
-        self.task = self.prepared.task
         self.sevennet_config = self.prepared.config
         if self.sevennet_config is None and sevennet_config is not None:
             self.sevennet_config = sevennet_config
@@ -346,6 +345,11 @@ class SevenNetCalculator(Calculator):
             output[KEY.ATOMIC_NUMBERS].shape[0],  # = num_atoms, no device read
             output[KEY.EDGE_IDX].shape[1],
         )
+
+    @property
+    def task(self) -> Optional[str]:
+        """Task of a multi-task model, fixed at creation."""
+        return self.prepared.task
 
     @property
     def fused(self):

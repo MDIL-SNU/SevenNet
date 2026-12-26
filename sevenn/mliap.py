@@ -207,6 +207,11 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         self.ndescriptors = int(kwargs.get('ndescriptors', 1))
         self.nparams = int(kwargs.get('nparams', 1))
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == 'task' and getattr(self, 'model', None) is not None:
+            raise AttributeError('task is fixed once the model is initialized')
+        super().__setattr__(name, value)
+
     def _memory_options(self) -> None:
         """Set the per-process Torch memory limit and optional peak report."""
         if self.device.type != 'cuda' or getattr(self, '_memory_set', False):

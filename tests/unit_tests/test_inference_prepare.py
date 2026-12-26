@@ -66,17 +66,6 @@ def _is_wrapper(module):
     return type(module).__name__.startswith('MLIAPWrapped')
 
 
-def _unwrapped(module):
-    return next(module.children()) if _is_wrapper(module) else module
-
-
-def _module_types(model):
-    return {
-        name: type(_unwrapped(module)).__name__
-        for name, module in model._modules.items() if name != 'force_output'
-    }
-
-
 def test_options_from_ase(monkeypatch):
     for name in ('CUEQ', 'FLASH', 'OEQ', 'LUNATP', 'FUSED'):
         monkeypatch.delenv(f'SEVENNET_ENABLE_{name}', raising=False)
@@ -136,6 +125,24 @@ def test_options_from_old_mliap_pickles(monkeypatch):
     assert not options.legacy_table_with_fused and options.radial_knots is None
     monkeypatch.setenv('SEVENN_MLIAP_FUSED_KNOTS', '256')
     assert InferenceOptions.from_mliap(fused).radial_knots == 256
+
+
+def test_task_is_fixed(tmp_path, ranks):
+    path = save_checkpoint(tmp_path / 'cp.pth', task=True)
+    calc = SevenNetCalculator(str(path), device='cpu', task=TASK)
+    with pytest.raises(AttributeError):
+        calc.task = 'pbe'
+    assert calc.task == TASK
+
+    ranks(1)
+    potential = _wrapper(path, task='pbe')
+    potential.task = TASK
+    atoms = atoms_with_ghosts()
+    lmp = FakeLmpData(atoms)
+    potential.compute_forces(lmp)
+    assert_efs(lmp.efs(atoms), evaluate(calc, atoms))
+    with pytest.raises(AttributeError, match='task is fixed'):
+        potential.task = 'pbe'
 
 
 def test_calculator_copies_and_pickles(tmp_path):
