@@ -329,7 +329,7 @@ def processing_dataset(config, working_dir):
         num_tasks = len(tasks)
         if num_tasks < 2:
             Logger().writeline('Only one task is given, ignore task')
-            config.uptate({KEY.USE_TASK: False})
+            config.update({KEY.USE_TASK: False})
 
         else:
             task_map_cp = config[KEY.TASK_MAP + '_cp'] if checkpoint_given else {}
