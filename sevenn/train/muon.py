@@ -314,7 +314,8 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
         return cache['outputs']
 
     def _adam_group_step(self, group: Dict[str, Any]) -> None:
-        by_step: Dict[int, List[torch.nn.Parameter]] = {}
+        # one dtype per list: a mixed list makes foreach run tensor by tensor
+        by_step: Dict[Tuple[int, torch.dtype], List[torch.nn.Parameter]] = {}
         for parameter in group['params']:
             if parameter.grad is None:
                 continue
@@ -324,9 +325,10 @@ class MuonWithAuxAdam(torch.optim.Optimizer):
                 state['exp_avg_sq'] = torch.zeros_like(parameter)
                 state['step'] = 0
             state['step'] += 1
-            by_step.setdefault(state['step'], []).append(parameter)
+            key = (state['step'], parameter.dtype)
+            by_step.setdefault(key, []).append(parameter)
         beta1, beta2 = group['betas']
-        for step, params in by_step.items():
+        for (step, _), params in by_step.items():
             grads = [p.grad for p in params]
             exp_avgs = [self.state[p]['exp_avg'] for p in params]
             exp_avg_sqs = [self.state[p]['exp_avg_sq'] for p in params]
