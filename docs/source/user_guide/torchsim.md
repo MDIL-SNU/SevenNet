@@ -33,6 +33,9 @@ with `enable_cueq=True` for cuEquivariance, `enable_flash=True` for FlashTP,
 model = SevenNetModel(model="7net-omni", task="mpa", enable_lunatp=True)
 ```
 
+LunaTP uses fused kernels by default, as in the
+[ASE calculator](./ase_calculator.md#accelerating-inference). The task is fixed at creation.
+
 The `device` parameter defaults to `auto` (CUDA if available, otherwise CPU).
 
 ### Batched MD

@@ -56,6 +56,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        fused: bool | None = None,
         radial_table: bool = True,
         compute_atomic_virial: bool = False,
         device: torch.device | str = 'auto',
@@ -73,11 +74,13 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
                 or 3) a pretrained model name.
             task (str | None): task (fidelity) if given model is multi-task model.
                 for 7net-mf-ompa, it should be one of 'mpa' (MPtrj + sAlex) or
-                'omat24' (OMat24).
+                'omat24' (OMat24). Fixed at creation.
             enable_cueq (bool): Enable cuEquivariance backend.
             enable_flash (bool): Enable flashTP backend.
             enable_oeq (bool): Enable OpenEquivariance backend.
             enable_lunatp (bool): Enable LunaTP backend.
+            fused (bool | None): Fused LunaTP kernels for CUDA checkpoints.
+                Used by default with enable_lunatp.
             radial_table (bool): Interpolate radial weights for compatible models.
                 An existing model instance is configured in place.
             neighbor_list_fn (Callable): Neighbor list function to use.
@@ -120,7 +123,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
                 task=task,
-                fused=False,
+                fused=fused,
                 radial_table=None if radial_table else False,
                 cuda_graph=False,
             ),
@@ -129,6 +132,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
             convert_instance=True,
         )
 
+        self.prepared = prepared
         self._device = prepared.device
         self._dtype = dtype
         self._memory_scales_with = 'n_atoms_x_density'
@@ -138,10 +142,14 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
         self.model = prepared.model
         self.cutoff = torch.tensor(self.model.cutoff)
         self.neighbor_list_fn = neighbor_list_fn
-        self.task = task
         self.type_map = prepared.type_map
 
         self.implemented_properties = ['energy', 'forces', 'stress']
+
+    @property
+    def task(self) -> str | None:
+        """Task of a multi-task model, fixed at creation."""
+        return self.prepared.task
 
     @property
     def device(self) -> torch.device:
@@ -177,6 +185,8 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
         """
         if state.device != self._device:
             state = state.to(self._device)
+
+        self.prepared.on_species(state.atomic_numbers)
 
         # Batched neighbor list using linked-cell algorithm with row-vector cell
         positions = state.positions
@@ -292,6 +302,7 @@ class SevenNetD3Model(ModelInterface):
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        fused: bool | None = None,
         radial_table: bool = True,
         neighbor_list_fn: Callable | None = None,
         device: torch.device | str = 'auto',
@@ -317,6 +328,7 @@ class SevenNetD3Model(ModelInterface):
             enable_flash=enable_flash,
             enable_oeq=enable_oeq,
             enable_lunatp=enable_lunatp,
+            fused=fused,
             radial_table=radial_table,
             neighbor_list_fn=neighbor_list_fn,
             device=device,

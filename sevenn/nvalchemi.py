@@ -35,6 +35,8 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
 
     Pass a pretrained name, a checkpoint path, or an existing SevenNet model.
     The accelerator options apply when building a model from a checkpoint.
+    With enable_lunatp, CUDA checkpoints use fused kernels unless fused=False.
+    The task is fixed at creation.
     Radial tables are enabled for compatible models. Existing model instances
     are configured in place.
     The model and the input data must be on the same device.
@@ -51,6 +53,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        fused: bool | None = None,
         radial_table: bool = True,
         device: torch.device | str = 'auto',
     ) -> None:
@@ -63,7 +66,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
                 task=task,
-                fused=False,
+                fused=fused,
                 radial_table=None if radial_table else False,
                 cuda_graph=False,
             ),
@@ -71,8 +74,8 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             batch=True,
             convert_instance=True,
         )
+        self.prepared = prepared
         self.model = model = prepared.model
-        self.task = prepared.task
 
         self.model_config = ModelConfig(
             outputs=frozenset({'energy', 'forces', 'stress'}),
@@ -88,6 +91,11 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             ),
         )
         self.eval()
+
+    @property
+    def task(self) -> str | None:
+        """Task of a multi-task model, fixed at creation."""
+        return self.prepared.task
 
     @property
     def embedding_shapes(self) -> dict[str, tuple[int, ...]]:
@@ -170,4 +178,6 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             raise RuntimeError(
                 'SevenNet requires autograd. Use torch.no_grad() for inference.'
             )
-        return self.adapt_output(self.model(self.adapt_input(data)), data)
+        graph = self.adapt_input(data)
+        self.prepared.on_species(graph[key.ATOMIC_NUMBERS])
+        return self.adapt_output(self.model(graph), data)
