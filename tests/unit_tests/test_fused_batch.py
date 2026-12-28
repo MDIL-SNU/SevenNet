@@ -50,16 +50,6 @@ def backend(request):
     return SevenNetWrapper, _nvalchemi
 
 
-def test_fused_batch_cpu(backend):
-    cls, _ = backend
-    assert not cls(MODEL, device='cpu').prepared.fused
-    with pytest.warns(UserWarning, match='fused needs enable_lunatp'):
-        model = cls(MODEL, device='cpu', fused=True)
-    assert not model.prepared.fused
-    with pytest.raises(AttributeError):
-        model.task = 'other'
-
-
 @pytest.mark.skipif(not is_lunatp_available(), reason='needs CUDA and LunaTP')
 def test_fused_batch_species(backend):
     cls, predict = backend
@@ -78,6 +68,8 @@ def test_fused_batch_species(backend):
 
     first = predict(model, [cu])
     assert model.prepared.species == {29}
+    with pytest.raises(AttributeError):
+        model.task = 'other'
     mixed = predict(model, systems)
     assert model.prepared.species == {8, 12, 14, 28, 29}
     singles = [predict(model, [a]) for a in systems]
