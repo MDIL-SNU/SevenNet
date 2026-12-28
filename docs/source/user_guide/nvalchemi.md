@@ -20,7 +20,5 @@ When loading a checkpoint, select a [tensor product accelerator](./accelerator.m
 with `enable_cueq=True`, `enable_flash=True`, `enable_oeq=True`, or
 `enable_lunatp=True`.
 
-With `enable_lunatp=True`, compatible CUDA checkpoints also use fused kernels
-by default. Pass `fused=False` to disable fusion. The first call and later
-batches that introduce new elements may take longer while kernels are prepared.
-The task is fixed at creation. To switch tasks, create a new wrapper.
+LunaTP uses fused kernels by default, as in the
+[ASE calculator](./ase_calculator.md#accelerating-inference). The task is fixed at creation.

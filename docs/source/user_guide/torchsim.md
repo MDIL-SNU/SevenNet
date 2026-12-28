@@ -33,10 +33,8 @@ with `enable_cueq=True` for cuEquivariance, `enable_flash=True` for FlashTP,
 model = SevenNetModel(model="7net-omni", task="mpa", enable_lunatp=True)
 ```
 
-With `enable_lunatp=True`, compatible CUDA checkpoints also use fused kernels
-by default. Pass `fused=False` to disable fusion. The first call and later
-batches that introduce new elements may take longer while kernels are prepared.
-The task is fixed at creation. To switch tasks, create a new wrapper.
+LunaTP uses fused kernels by default, as in the
+[ASE calculator](./ase_calculator.md#accelerating-inference). The task is fixed at creation.
 
 The `device` parameter defaults to `auto` (CUDA if available, otherwise CPU).
 

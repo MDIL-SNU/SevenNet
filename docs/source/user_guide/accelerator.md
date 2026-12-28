@@ -162,7 +162,7 @@ With a positive first knot, shorter distances use cubic extrapolation.
 ASE, LAMMPS ML-IAP, TorchSim and ALCHEMI share these defaults:
 
 - Radial interpolation for compatible models built from a checkpoint.
-- Fused kernels for LunaTP checkpoints on CUDA (ASE and ML-IAP).
+- Fused kernels for LunaTP checkpoints on CUDA.
 - CUDA Graph replay in ASE and single-rank ML-IAP, except with FlashTP.
 
 On CUDA, a radial table outside the fused kernels uses a CuPy kernel when

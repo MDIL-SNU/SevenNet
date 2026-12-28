@@ -74,7 +74,7 @@ class SevenNetModel(ModelInterface):  # type: ignore[misc,valid-type]
                 or 3) a pretrained model name.
             task (str | None): task (fidelity) if given model is multi-task model.
                 for 7net-mf-ompa, it should be one of 'mpa' (MPtrj + sAlex) or
-                'omat24' (OMat24).
+                'omat24' (OMat24). Fixed at creation.
             enable_cueq (bool): Enable cuEquivariance backend.
             enable_flash (bool): Enable flashTP backend.
             enable_oeq (bool): Enable OpenEquivariance backend.
