@@ -3,7 +3,6 @@ All notable changes to this project will be documented in this file.
 
 ## [0.13.1.dev]
 ### Added
-- Opt-in fused LunaTP inference for TorchSim and NVIDIA ALCHEMI Toolkit wrappers on CUDA.
 - NVIDIA ALCHEMI Toolkit wrapper for batched SevenNet inference and dynamics.
 - Training features used for SevenNet-Omni: batch training, `OrderedSampler`, `grad_clip`, `onecyclelr`
 - Loss: MAE, L2MAE
@@ -22,7 +21,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **[Breaking]** "modal" is renamed to "task" in input keys, options, keywords and Python names. Old names are rejected; checkpoints and ML-IAP potentials of earlier versions are still read.
-- **[Breaking]** The task of a calculator or ML-IAP potential is fixed at creation; assigning `task` later raises an error.
+- **[Breaking]** The task of a calculator, ML-IAP potential, TorchSim model or ALCHEMI wrapper is fixed at creation; assigning `task` later raises an error.
 - ML-IAP ghost handling follows the number of MPI ranks.
 - ASE, ML-IAP, TorchSim and ALCHEMI share one inference preparation (`sevenn.nn.inference_prepare`) with the same options and defaults.
 - Training no longer syncs with the GPU every step

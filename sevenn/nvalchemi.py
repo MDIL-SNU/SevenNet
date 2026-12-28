@@ -35,7 +35,8 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
 
     Pass a pretrained name, a checkpoint path, or an existing SevenNet model.
     The accelerator options apply when building a model from a checkpoint.
-    Set fused=True for fused LunaTP inference on CUDA checkpoints.
+    With enable_lunatp, CUDA checkpoints use fused kernels unless fused=False.
+    The task is fixed at creation.
     Radial tables are enabled for compatible models. Existing model instances
     are configured in place.
     The model and the input data must be on the same device.
@@ -52,7 +53,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
-        fused: bool = False,
+        fused: bool | None = None,
         radial_table: bool = True,
         device: torch.device | str = 'auto',
     ) -> None:
@@ -73,9 +74,8 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             batch=True,
             convert_instance=True,
         )
-        self._fused_prepared = prepared if prepared.fused else None
+        self.prepared = prepared
         self.model = model = prepared.model
-        self.task = prepared.task
 
         self.model_config = ModelConfig(
             outputs=frozenset({'energy', 'forces', 'stress'}),
@@ -91,6 +91,11 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             ),
         )
         self.eval()
+
+    @property
+    def task(self) -> str | None:
+        """Task of a multi-task model, fixed at creation."""
+        return self.prepared.task
 
     @property
     def embedding_shapes(self) -> dict[str, tuple[int, ...]]:
@@ -174,10 +179,5 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
                 'SevenNet requires autograd. Use torch.no_grad() for inference.'
             )
         graph = self.adapt_input(data)
-        if self._fused_prepared is not None:
-            if self.task != self._fused_prepared.task:
-                raise ValueError(
-                    'The fused task is fixed. Create a new model to change tasks.'
-                )
-            self._fused_prepared.on_species(graph[key.ATOMIC_NUMBERS])
+        self.prepared.on_species(graph[key.ATOMIC_NUMBERS])
         return self.adapt_output(self.model(graph), data)

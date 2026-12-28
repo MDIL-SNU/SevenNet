@@ -52,19 +52,21 @@ def backend(request):
 
 def test_fused_batch_cpu(backend):
     cls, _ = backend
-    assert cls(MODEL, device='cpu')._fused_prepared is None
+    assert not cls(MODEL, device='cpu').prepared.fused
     with pytest.warns(UserWarning, match='fused needs enable_lunatp'):
         model = cls(MODEL, device='cpu', fused=True)
-    assert model._fused_prepared is None
+    assert not model.prepared.fused
+    with pytest.raises(AttributeError):
+        model.task = 'other'
 
 
 @pytest.mark.skipif(not is_lunatp_available(), reason='needs CUDA and LunaTP')
 def test_fused_batch_species(backend):
     cls, predict = backend
-    options = dict(device='cuda', enable_lunatp=True, fused=True)
+    options = dict(device='cuda', enable_lunatp=True)
     model = cls(MODEL, **options)
     calc = SevenNetCalculator(MODEL, cuda_graph=False, **options)
-    assert model._fused_prepared is not None and calc.fused
+    assert model.prepared.fused and calc.fused
     cu = bulk('Cu', 'fcc', a=3.61, cubic=True) * (3, 3, 3)
     ni = bulk('Ni', 'fcc', a=3.52, cubic=True) * (3, 3, 4)
     si = bulk('Si', 'diamond', a=5.43, cubic=True) * (2, 2, 2)
@@ -75,14 +77,9 @@ def test_fused_batch_species(backend):
         atoms.calc = calc
 
     first = predict(model, [cu])
-    assert model._fused_prepared.species == {29}
-    model.task = 'other'
-    with pytest.raises(ValueError, match='fused task is fixed'):
-        predict(model, [ni])
-    assert model._fused_prepared.species == {29}
-    model.task = None
+    assert model.prepared.species == {29}
     mixed = predict(model, systems)
-    assert model._fused_prepared.species == {8, 12, 14, 28, 29}
+    assert model.prepared.species == {8, 12, 14, 28, 29}
     singles = [predict(model, [a]) for a in systems]
     for key, atol in [('energy', 1e-4), ('forces', 1e-4), ('stress', 1e-6)]:
         torch.testing.assert_close(singles[0][key], first[key], rtol=0, atol=atol)

@@ -20,14 +20,7 @@ When loading a checkpoint, select a [tensor product accelerator](./accelerator.m
 with `enable_cueq=True`, `enable_flash=True`, `enable_oeq=True`, or
 `enable_lunatp=True`.
 
-For supported LunaTP checkpoints on CUDA, pass `fused=True` to opt in to
-fused inference. The default is `False`. The first call and later batches
-that introduce new elements may take longer while kernels are prepared.
-Fusion folds the selected task into the weights. To switch tasks, create a
-new wrapper.
-
-```python
-model = SevenNetWrapper(
-    '7net-nano-5.5', device='cuda', enable_lunatp=True, fused=True
-)
-```
+With `enable_lunatp=True`, compatible CUDA checkpoints also use fused kernels
+by default. Pass `fused=False` to disable fusion. The first call and later
+batches that introduce new elements may take longer while kernels are prepared.
+The task is fixed at creation. To switch tasks, create a new wrapper.
