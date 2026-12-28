@@ -35,6 +35,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
 
     Pass a pretrained name, a checkpoint path, or an existing SevenNet model.
     The accelerator options apply when building a model from a checkpoint.
+    Set fused=True for fused LunaTP inference on CUDA checkpoints.
     Radial tables are enabled for compatible models. Existing model instances
     are configured in place.
     The model and the input data must be on the same device.
@@ -51,6 +52,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
         enable_flash: bool = False,
         enable_oeq: bool = False,
         enable_lunatp: bool = False,
+        fused: bool = False,
         radial_table: bool = True,
         device: torch.device | str = 'auto',
     ) -> None:
@@ -63,7 +65,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
                 enable_oeq=enable_oeq,
                 enable_lunatp=enable_lunatp,
                 task=task,
-                fused=False,
+                fused=fused,
                 radial_table=None if radial_table else False,
                 cuda_graph=False,
             ),
@@ -71,6 +73,7 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             batch=True,
             convert_instance=True,
         )
+        self._fused_prepared = prepared if prepared.fused else None
         self.model = model = prepared.model
         self.task = prepared.task
 
@@ -170,4 +173,11 @@ class SevenNetWrapper(nn.Module, BaseModelMixin):
             raise RuntimeError(
                 'SevenNet requires autograd. Use torch.no_grad() for inference.'
             )
-        return self.adapt_output(self.model(self.adapt_input(data)), data)
+        graph = self.adapt_input(data)
+        if self._fused_prepared is not None:
+            if self.task != self._fused_prepared.task:
+                raise ValueError(
+                    'The fused task is fixed. Create a new model to change tasks.'
+                )
+            self._fused_prepared.on_species(graph[key.ATOMIC_NUMBERS])
+        return self.adapt_output(self.model(graph), data)

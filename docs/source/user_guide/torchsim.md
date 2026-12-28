@@ -33,6 +33,18 @@ with `enable_cueq=True` for cuEquivariance, `enable_flash=True` for FlashTP,
 model = SevenNetModel(model="7net-omni", task="mpa", enable_lunatp=True)
 ```
 
+For supported LunaTP checkpoints on CUDA, pass `fused=True` to opt in to
+fused inference. The default is `False`. The first call and later batches
+that introduce new elements may take longer while kernels are prepared.
+Fusion folds the selected task into the weights. To switch tasks, create a
+new wrapper.
+
+```python
+model = SevenNetModel(
+    "7net-omni", task="mpa", device="cuda", enable_lunatp=True, fused=True
+)
+```
+
 The `device` parameter defaults to `auto` (CUDA if available, otherwise CPU).
 
 ### Batched MD
