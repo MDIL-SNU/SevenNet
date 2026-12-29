@@ -14,6 +14,7 @@ SevenNet offers various pretrained models, MD engines (ASE, LAMMPS), and user in
    :maxdepth: 1
    :caption: Installation
 
+   performance
    accelerator
    lammps_mliap
    lammps_torch

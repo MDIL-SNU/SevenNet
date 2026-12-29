@@ -16,7 +16,7 @@ Full documentation, including **installation**, **usage**, and **pretrained mode
  - CUDA-accelerated D3 (van der Waals) dispersion
  - Multi-fidelity training for combining multiple databases with different calculation settings
  - Fine-tuning with forgetting prevention (experience replay + Elastic Weight Consolidation) for continual learning
- - [Tensor product accelerators](https://sevennet.readthedocs.io/en/latest/user_guide/accelerator.html)
+ - [Tensor product accelerators](https://sevennet.readthedocs.io/en/latest/user_guide/accelerator.html) ([performance](https://sevennet.readthedocs.io/en/latest/user_guide/performance.html))
 
 
 ## Pretrained Models

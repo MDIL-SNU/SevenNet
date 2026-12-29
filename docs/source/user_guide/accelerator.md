@@ -1,6 +1,7 @@
 # Accelerators
 
 This document describes available accelerator integrations in SevenNet and their installation guide.
+For the fastest one, see [Performance](./performance.md).
 
 :::{caution}
 We do not support CuEquivariance and LunaTP for [LAMMPS: Torch](./lammps_torch.md). You must use [LAMMPS: ML-IAP](./lammps_mliap.md) for CuEquivariance and LunaTP.
