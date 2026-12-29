@@ -5,7 +5,7 @@ import os
 import pathlib
 import warnings
 from collections import OrderedDict
-from typing import Any, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -21,6 +21,9 @@ from sevenn.nn.inference_prepare import InferenceOptions, prepare_inference
 from sevenn.nn.sequential import AtomGraphSequential
 from sevenn.scripts.backward_compatibility import modal_attribute, reject_modal
 from sevenn.train.dataload import unlabeled_atoms_to_graph
+
+_Edges = Tuple[torch.Tensor, torch.Tensor]
+_NeighborListFn = Optional[Callable[[Atoms, float, torch.device], Optional[_Edges]]]
 
 _OUTPUT_KEYS = (
     KEY.PRED_TOTAL_ENERGY,
@@ -192,6 +195,7 @@ class SevenNetCalculator(Calculator):
         radial_table: Optional[bool] = None,
         radial_knots: Optional[int] = None,
         radial_r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
+        neighbor_list_fn: _NeighborListFn = None,
         **kwargs,
     ) -> None:
         """Initialize SevenNetCalculator.
@@ -234,9 +238,14 @@ class SevenNetCalculator(Calculator):
             Set the number of Hermite knots. The default uses 0.002 Å spacing.
         radial_r_min: float, default=0.0
             First Hermite knot in angstroms.
+        neighbor_list_fn: callable, optional
+            Called with (atoms, cutoff, device). Return directed edge indices
+            (2, E) and displacement vectors (E, 3) on device for eager inference,
+            or None to use the standard ASE neighbor and replay path.
         """
         reject_modal(kwargs)
         super().__init__(**kwargs)
+        self.neighbor_list_fn = neighbor_list_fn
         self.sevennet_config = None
         self.compute_atomic_virial = compute_atomic_virial
 
@@ -623,6 +632,37 @@ class SevenNetCalculator(Calculator):
             return None
         return prepare_graph(edge_index, num_atoms)
 
+    def _calculate_from_edges(self, atoms: Atoms, edges: _Edges) -> None:
+        index, vec = edges
+        z = torch.tensor(atoms.numbers, dtype=torch.long, device=self.device)
+        if index.device != z.device or vec.device != z.device:
+            raise ValueError('Neighbor tensors must be on the calculator device')
+        if index.dtype != torch.long or index.ndim != 2 or index.shape[0] != 2:
+            raise ValueError('Expected int64 edge indices of shape (2, E)')
+        if vec.dtype != torch.float32 or vec.shape != (index.shape[1], 3):
+            raise ValueError('Expected float32 edge vectors of shape (E, 3)')
+        if index.numel():
+            lo, hi = torch.aminmax(index)
+            if lo < 0 or hi >= len(atoms):
+                raise ValueError('Neighbor index out of bounds')
+
+        data = {
+            KEY.NODE_FEATURE: z,
+            KEY.NODE_ATTR: z,
+            KEY.ATOMIC_NUMBERS: z,
+            KEY.POS: vec.new_tensor(atoms.positions),
+            KEY.NUM_ATOMS: z.new_tensor(len(atoms)),
+            KEY.CELL_VOLUME: vec.new_tensor(atoms.cell.volume),
+            KEY.EDGE_IDX: index,
+            KEY.EDGE_VEC: vec.detach(),
+        }
+        if self.task:
+            data[KEY.DATA_TASK] = self.task
+        _sort_edges(data)
+        topology = self._lunatp_topology(data[KEY.EDGE_IDX], len(atoms))
+        output = self.model(_with_topology(data, topology))
+        self.results = self.output_to_results(output)
+
     def calculate(self, atoms=None, properties=None, system_changes=all_changes):
         # call parent class to set necessary atom attributes
         Calculator.calculate(self, atoms, properties, system_changes)
@@ -631,6 +671,11 @@ class SevenNetCalculator(Calculator):
         if self.prepared.on_species(atoms.get_atomic_numbers()):
             self._graphs.clear()  # captured with the replaced weights
             self._graphs_seen.clear()
+        if self.neighbor_list_fn is not None:
+            edges = self.neighbor_list_fn(atoms, self.cutoff, self.device)
+            if edges is not None:
+                self._calculate_from_edges(atoms, edges)
+                return
         data = AtomGraphData.from_numpy_dict(
             unlabeled_atoms_to_graph(atoms, self.cutoff, with_shift=False)
         )
@@ -690,6 +735,7 @@ class SevenNetD3Calculator(SumCalculator):
         radial_table: Optional[bool] = None,
         radial_knots: Optional[int] = None,
         radial_r_min: float = DEFAULT_RADIAL_TABLE_R_MIN,
+        neighbor_list_fn: _NeighborListFn = None,
         **kwargs,  # pass extra kwargs to both calculators
     ) -> None:
         """Initialize SevenNetD3Calculator. CUDA required.
@@ -727,7 +773,7 @@ class SevenNetD3Calculator(SumCalculator):
             vdw cutoff of D3 calculator in au^2
         cn_cutoff: float, default=1600
             cn cutoff of D3 calculator in au^2
-        fused, cuda_graph, radial_table, radial_knots, radial_r_min
+        fused, cuda_graph, radial_table, radial_knots, radial_r_min, neighbor_list_fn
             Acceleration options passed to SevenNetCalculator.
         """
         if kwargs.get('compute_atomic_virial', False):
@@ -760,6 +806,7 @@ class SevenNetD3Calculator(SumCalculator):
             radial_table=radial_table,
             radial_knots=radial_knots,
             radial_r_min=radial_r_min,
+            neighbor_list_fn=neighbor_list_fn,
             **kwargs,
         )
 

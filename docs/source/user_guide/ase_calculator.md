@@ -90,3 +90,34 @@ User-trained models can be applied with the ASE calculator. In this case, the `m
 :::{tip}
 When 'auto' is passed to the `device` parameter (the default setting), SevenNet utilizes GPU acceleration if available.
 :::
+
+## Custom neighbor lists
+
+Pass a callable as `neighbor_list_fn` to select a neighbor builder for one
+calculator. It receives the ASE atoms, cutoff in Å and calculator device.
+Return two PyTorch tensors on that device. The first is an int64 index of
+shape `(2, E)` with both directions of each pair. The second is a float32
+tensor of shape `(E, 3)` containing the displacement from the first atom to
+the periodic image of the second atom in Å. Include every image within the
+cutoff, including nonzero images of the same atom. Omit zero-shift self pairs.
+
+Custom edges are sorted on the device and evaluated eagerly. Returning
+`None` delegates that structure to the usual builder, including CUDA Graph
+replay when enabled. Without a callback the calculator behaves as before.
+
+### Triton example
+
+With CUDA and Triton available, use the bundled cell list for large periodic
+systems. The first call compiles the kernels.
+
+```python
+from sevenn.calculator import SevenNetCalculator
+from sevenn.triton_neighbors import triton_neighbor_list
+
+calc = SevenNetCalculator('7net-0', device='cuda', neighbor_list_fn=triton_neighbor_list)
+```
+
+This builder requires all three periodic directions and cell heights of at
+least three cutoffs. It returns `None` for unsupported cells, sparse grids,
+more than 256 atoms per bin or neighbors per atom, CPU devices, or missing
+Triton. The calculator then builds the complete list as usual.
