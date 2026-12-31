@@ -400,3 +400,43 @@ def test_disconnected_cueq(system, sevennet_0_cueq_cal):
     assert np.allclose(atoms.get_potential_energies(), ref['energies'])
     if _test_pbc:
         assert np.allclose(atoms.get_stress(), ref['stress'])
+
+
+def test_neighbor_list_fn(atoms_pbc, atoms_mol):
+    calls = []
+
+    def neighbors(atoms, cutoff, device):
+        calls.append(len(atoms))
+        if not atoms.pbc.all():
+            return None
+        graph = unlabeled_atoms_to_graph(atoms, cutoff)
+        index = torch.as_tensor(graph[KEY.EDGE_IDX], device=device)
+        vec = torch.as_tensor(graph[KEY.EDGE_VEC], device=device).float()
+        # Exercise sorting while preserving the order of multiple periodic images.
+        order = index[0].argsort(descending=True, stable=True)
+        return index[:, order], vec[order]
+
+    ref = SevenNetCalculator(cuda_graph=False)
+    calc = SevenNetCalculator(neighbor_list_fn=neighbors)
+    isolated = Atoms('Cu', cell=[20, 20, 20], pbc=True)
+    for atoms in (atoms_pbc, atoms_mol, isolated, atoms_pbc):
+        ref.calculate(atoms)
+        calc.calculate(atoms)
+        assert calc.results.keys() == ref.results.keys()
+        for key, expected in ref.results.items():
+            np.testing.assert_allclose(calc.results[key], expected, atol=1e-5)
+    assert calls == [2, 3, 1, 2]
+
+
+def test_neighbor_list_invalid_edges(atoms_pbc):
+    calc = SevenNetCalculator(neighbor_list_fn=lambda *args: edges)
+    index = torch.tensor([[0], [1]], device=calc.device)
+    vec = torch.ones((1, 3), device=calc.device)
+    for edges, message in [
+        ((index.int(), vec), 'edge indices'),
+        ((index, vec[:, :2]), 'edge vectors'),
+        ((index + 1, vec), 'out of bounds'),
+        ((index - 1, vec), 'out of bounds'),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            calc.calculate(atoms_pbc)
