@@ -117,6 +117,18 @@ def test_atoms_to_graph(atoms_type, init_y_as):
         assert graph['cell_volume'] == 0.0
 
 
+def test_atoms_to_graph_without_energy():
+    atoms, _ = get_atoms('bulk', 'calc')
+    del atoms.calc.results['energy']
+    with pytest.raises(ValueError, match='allow_unlabeled'):
+        dl.atoms_to_graph(atoms, cutoff, y_from_calc=True)
+    graph = dl.atoms_to_graph(
+        atoms, cutoff, y_from_calc=True, allow_unlabeled=True
+    )
+    assert np.isnan(graph[KEY.ENERGY])
+    assert np.allclose(graph[KEY.FORCE], atoms.calc.results['forces'])
+
+
 @pytest.mark.parametrize('atoms_type', ['bulk', 'mol', 'isolated'])
 def test_unlabeled_atoms_to_graph(atoms_type):
     atoms, nedges = get_atoms(atoms_type, 'none')

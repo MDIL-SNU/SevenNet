@@ -284,7 +284,10 @@ def _y_from_calc(atoms: ase.Atoms):
     try:
         ret['energy'] = atoms.get_potential_energy(force_consistent=True)
     except NotImplementedError:
-        ret['energy'] = atoms.get_potential_energy()
+        try:
+            ret['energy'] = atoms.get_potential_energy()
+        except NotImplementedError:
+            pass
 
     try:
         ret['force'] = atoms.get_forces(apply_constraint=False)
