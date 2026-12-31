@@ -393,8 +393,10 @@ void PairE3GNN::coeff(int narg, char **arg) {
       if (chem_vec[j].compare(arg[i]) == 0) {
         map[i - 2] = j;
         found_flag = true;
-        fprintf(lmp->logfile, "Chemical specie '%s' is assigned to type %d\n",
-                arg[i], i - 2);
+        if (lmp->logfile) {
+          fprintf(lmp->logfile, "Chemical specie '%s' is assigned to type %d\n",
+                  arg[i], i - 2);
+        }
         break;
       }
     }

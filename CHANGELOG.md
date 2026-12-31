@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 - Fix incorrect LAMMPS species mapping when checkpoint type map keys are out of index order. Redeploy affected models.
 - Fix FlashTP shared library loading in LAMMPS.
 - Multi-node DDP training writes checkpoints from global rank 0 only.
+- Fix the crash of `pair_style e3gnn` without a log file (`-log none`).
 
 
 ## [0.13.0]
