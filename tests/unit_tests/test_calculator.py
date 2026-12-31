@@ -8,7 +8,12 @@ from ase.build import bulk, molecule
 
 import sevenn._keys as KEY
 from sevenn.atom_graph_data import AtomGraphData
-from sevenn.calculator import D3Calculator, SevenNetCalculator, _sort_edges
+from sevenn.calculator import (
+    D3Calculator,
+    SevenNetCalculator,
+    _edge_order,
+    _sort_edges,
+)
 from sevenn.nn.cue_helper import is_cue_available
 from sevenn.nn.flash_helper import is_flash_available
 from sevenn.train.dataload import unlabeled_atoms_to_graph
@@ -400,3 +405,14 @@ def test_disconnected_cueq(system, sevennet_0_cueq_cal):
     assert np.allclose(atoms.get_potential_energies(), ref['energies'])
     if _test_pbc:
         assert np.allclose(atoms.get_stress(), ref['stress'])
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_edge_order_is_the_stable_sort(grouped):
+    generator = torch.Generator().manual_seed(0)
+    # many parallel edges, no edge of atom 59
+    edge_index = torch.randint(0, 59, (2, 20000), generator=generator)
+    if grouped:
+        edge_index[0] = edge_index[0].sort().values
+    expected = torch.argsort(edge_index[0] * 60 + edge_index[1], stable=True)
+    assert torch.equal(_edge_order(edge_index, 60), expected)
