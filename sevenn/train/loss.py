@@ -213,13 +213,15 @@ class L2Regularization(LossDefinition):
         self.reg_task_only = reg_task_only
 
     def get_loss(self, batch_data: Dict[str, Any], model: Optional[Callable] = None):
-        ret = torch.zeros(1, device=batch_data['x'].device)
-        for module_key in self.module_keys:
-            module = model._modules[module_key]  # type: ignore
-            reg_params = list(module._modules['linear'].weight_views())[-1]
-            reg_loss = torch.sum(torch.pow(reg_params, 2))
-            ret = ret + reg_loss
-        return 0.5 * ret  # penalty = (1/2)||w||^2
+        if not self.module_keys:
+            return torch.zeros(1, device=batch_data['x'].device)
+        linears = [
+            model._modules[k]._modules['linear']  # type: ignore
+            for k in self.module_keys
+        ]
+        rows = [list(lin.weight_views())[-1] for lin in linears]  # [tasks, weights]
+        penalty = 0.5 * torch.sum(torch.cat(rows, dim=1) ** 2)
+        return penalty.reshape(1)
 
     def get_cosine(
         self, batch_data: Dict[str, Any], model: Optional[Callable] = None
