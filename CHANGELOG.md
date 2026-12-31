@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file.
 - `data.valid_loader_kwargs` overrides `loader_kwargs` for validation loaders
 - Multi-node DDP training; `SEVENN_DIST_TIMEOUT_MIN` sets the collective timeout (default 30)
 - Hybrid Muon optimizer (`optimizer: muon`): Muon for e3nn linear and radial weight matrices, auxiliary Adam for the rest
-- CUDA Graph replay defaults on for compatible CUDA runs in ASE and single-rank ML-IAP. FlashTP uses eager execution.
+- Optional CUDA Graph replay for compatible CUDA runs in ASE (`cuda_graph=True`), single-rank ML-IAP (`--cuda_graph`) and the e3gnn pair styles (`cuda_graph`).
 - Supported CUDA LunaTP models use fused inference kernels by default in ASE and in both single- and multi-rank ML-IAP.
 - Compatible radial MLPs in ASE and ML-IAP use cubic Hermite interpolation on a 0.002 Å grid by default. Interpolation is independent of the tensor-product backend and fusion.
 - `SEVENN_MLIAP_MEMORY_REPORT=1` reports peak Torch GPU memory. `SEVENN_CUDA_MEMORY_FRACTION` limits per-process allocation.

@@ -142,7 +142,7 @@ class InferenceOptions:
         supports_graph = self.supports_cuda_graph(model, device, from_checkpoint)
         if self.cuda_graph is True and device.type == 'cuda' and not supports_graph:
             warnings.warn('FlashTP runs eagerly because CUDA Graph replay is unsafe')
-        cuda_graph = self.cuda_graph is not False and supports_graph
+        cuda_graph = bool(self.cuda_graph) and supports_graph
         return dataclasses.replace(
             self, fused=fused, radial_table=radial_table, cuda_graph=cuda_graph,
             legacy_table_with_fused=False,

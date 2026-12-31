@@ -78,8 +78,9 @@ pair_style  e3gnn
 pair_coeff  * * {path to serial model} {space separated chemical species}
 ```
 
-With one CUDA rank, `e3gnn` replays the model and its force derivative for
-repeated input shapes. Use `pair_style e3gnn disable_cuda_graph` to run eagerly.
+With one CUDA rank, `pair_style e3gnn cuda_graph` replays the model and its force
+derivative for repeated input shapes. This helps small structures and can slow
+large ones down.
 FlashTP models use eager execution.
 
 :::{note}
@@ -110,9 +111,8 @@ pair_coeff * * 4 ./deployed_parallel Hf O
 ```
 
 Use `pair_style e3gnn/parallel cuda_graph` to replay local model work on each
-CUDA rank, or `pair_style e3gnn/parallel disable_cuda_graph` to run eagerly.
-Replay is enabled by default on one CUDA rank. MPI ghost exchange runs between
-the captured forward and backward calculations.
+CUDA rank. MPI ghost exchange runs between the captured forward and backward
+calculations.
 
 Both pair styles expose SevenNet per-atom virials through
 `compute stress/atom NULL pair`.

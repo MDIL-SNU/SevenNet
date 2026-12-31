@@ -137,7 +137,7 @@ class SevenNetMLIAPWrapper(MLIAPUnified):
         """Load a checkpoint for ML-IAP inference.
 
         Compatible models use radial interpolation, and CUDA LunaTP uses fused
-        kernels by default. Single-rank CUDA enables replay except with FlashTP.
+        kernels by default. use_cuda_graph=True replays single-rank CUDA runs.
         """
 
         reject_modal(kwargs)

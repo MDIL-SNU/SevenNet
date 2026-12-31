@@ -139,7 +139,8 @@ kernels by default.
 The number of MPI ranks decides how ghost atoms are handled:
 
 - One rank maps periodic ghost atoms to their local owners, on CPU and CUDA.
-  CUDA also enables graph replay by default.
+  On CUDA, `--cuda_graph` replays the model: faster for small structures, but
+  it can slow large ones down.
 - Several ranks exchange ghost features through LAMMPS before every
   convolution and use eager execution.
 
@@ -147,7 +148,7 @@ FlashTP always uses eager execution.
 
 | Option | Effect |
 |---|---|
-| `--disable_cuda_graph` | Use eager execution on one CUDA rank |
+| `--cuda_graph` | Replay the model on one CUDA rank (off by default) |
 | `--disable_fused` | Use the standard TP kernels |
 | `--disable_radial_table` | Evaluate the original radial MLP |
 | `--radial_knots` | Set the number of Hermite knots (default grid spacing is 0.002 Å) |

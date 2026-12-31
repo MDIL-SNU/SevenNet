@@ -319,7 +319,7 @@ void PairE3GNN::settings(int narg, char **arg) {
     error->all(FLERR, "Illegal pair_style command");
   }
   cuda_graph = E3GNNGraphStage::available() && device.is_cuda() &&
-      comm->nprocs == 1 && option != "disable_cuda_graph";
+      comm->nprocs == 1 && option == "cuda_graph";
   if (!cuda_graph) graph_stage.reset();
 }
 

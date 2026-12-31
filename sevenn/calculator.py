@@ -241,7 +241,8 @@ class SevenNetCalculator(Calculator):
             Use fused kernels for supported LunaTP checkpoints on CUDA.
             Enabled by default for those checkpoints.
         cuda_graph: bool | None, default=None
-            Replay compatible CUDA calls by default. Set False to run eagerly.
+            Set True to replay compatible CUDA calls. This helps small
+            structures and can slow large ones down.
         radial_table: bool | None, default=None
             Use Hermite interpolation by default for compatible checkpoints.
         radial_knots: int | None, default=None
