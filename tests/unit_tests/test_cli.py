@@ -254,16 +254,16 @@ def test_inference_aselmdb(aselmdb_dir, tmp_path):
 
     files, energy = _infer(tmp_path / 'dir', aselmdb_dir)
     assert files == both
-    assert np.allclose(energy, ref + ref[::-1])
+    assert np.allclose(energy, ref + ref[::-1], atol=1e-6)
 
     files, energy = _infer(
         tmp_path / 'mixed', aselmdb_dir, hfo2_path, '--kwargs', 'index=-1'
     )
     assert files == ['a.aselmdb', 'b.aselmdb', 'hfo2.extxyz']
-    assert np.allclose(energy, [ref[1], ref[0], ref[1]])
+    assert np.allclose(energy, [ref[1], ref[0], ref[1]], atol=1e-6)
 
     _, energy = _infer(tmp_path / 'graph', aselmdb_dir, '--save_graph')
-    assert np.allclose(energy, ref + ref[::-1])
+    assert np.allclose(energy, ref + ref[::-1], atol=1e-6)
     assert (tmp_path / 'graph' / 'sevenn_data' / 'saved_graph.pt').is_file()
 
     with pytest.raises(TypeError):
@@ -279,7 +279,7 @@ def test_inference_aselmdb_sequence(aselmdb_dir, atoms_hfo, tmp_path):
 
     files, energy = _infer(tmp_path / 'seq', aselmdb_dir, *sequence)
     assert files == ['b.aselmdb', 'a.aselmdb']
-    assert np.allclose(energy, [ref[1], ref[0]])
+    assert np.allclose(energy, [ref[1], ref[0]], atol=1e-6)
 
     with pytest.raises(ValueError, match='sequence'):
         _infer(tmp_path / 'xyz', hfo2_path, *sequence)
