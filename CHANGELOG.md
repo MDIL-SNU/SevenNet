@@ -35,6 +35,7 @@ All notable changes to this project will be documented in this file.
 - Fix FlashTP shared library loading in LAMMPS.
 - Multi-node DDP training writes checkpoints from global rank 0 only.
 - Fix the crash of `pair_style e3gnn` without a log file (`-log none`).
+- Checkpoints trained with cuEquivariance 0.9 load with other backends.
 
 
 ## [0.13.0]

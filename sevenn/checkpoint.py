@@ -164,10 +164,7 @@ def _convert_e3nn_and_cueq(stct_src, stct_dst, src_config, from_cueq):
     e3nn_only_linear_followers = ['linear.bias', 'linear.output_mask']
     ignores_in_linear = cue_only_linear_followers + e3nn_only_linear_followers
 
-    cue_only_conv_followers = [
-        'convolution.f.tp.f_fx.module.c',
-        'convolution.f.tp.module.module.f.module.module._f.data',
-    ]
+    cue_only_conv_followers = ['convolution.f.']  # names differ by version
     e3nn_only_conv_followers = [
         'convolution._compiled_main_left_right._w3j',
         'convolution.weight',
