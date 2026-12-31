@@ -1,7 +1,7 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-## [0.13.1.dev]
+## [0.14.0.dev]
 ### Added
 - NVIDIA ALCHEMI Toolkit wrapper for batched SevenNet inference and dynamics.
 - Training features used for SevenNet-Omni: batch training, `OrderedSampler`, `grad_clip`, `onecyclelr`
