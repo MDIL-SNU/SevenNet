@@ -1,3 +1,4 @@
+import gc
 import math
 import os
 import time
@@ -196,6 +197,10 @@ def processing_by_batch(
             trainer.train_one_batch(batch, recorders[train_loader_key])
             if scheduler_update_every_batch:  # onecyclelr
                 trainer.scheduler_step(best_val)
+            if idx == 100 and epoch == start_epoch:
+                # full collections stop scanning the objects of the whole run
+                gc.collect()
+                gc.freeze()
 
             if save:
                 trainer.print_clipping()
