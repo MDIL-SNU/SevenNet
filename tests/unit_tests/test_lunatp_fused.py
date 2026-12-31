@@ -117,8 +117,8 @@ def test_default_fused_calculator(tmp_path):
     )
     fused = SevenNetCalculator(
         str(cp), device='cuda', enable_lunatp=True, compute_atomic_virial=True,
+        cuda_graph=True,
     )
-    assert fused.cuda_graph and not plain.cuda_graph
     convs = [
         conv for conv in fused.model.modules()
         if isinstance(conv, LunaTPFusedRadialConvolution)

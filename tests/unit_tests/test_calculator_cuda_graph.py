@@ -20,7 +20,7 @@ def calculator(request):
         pytest.skip('LunaTP not available')
     return SevenNetCalculator(
         '7net-0_11July2024', device='cuda', enable_lunatp=enable_lunatp,
-        fused=False, radial_table=False,
+        fused=False, radial_table=False, cuda_graph=True,
     )
 
 
@@ -65,8 +65,7 @@ def _rattled_si(seed):
     return atoms
 
 
-def test_default_replay_refreshes_topology(calc):
-    assert calc.cuda_graph
+def test_replay_refreshes_topology(calc):
     counts = set()
     for seed in range(1, 6):
         _assert_replay_matches_eager(calc, _rattled_si(seed))

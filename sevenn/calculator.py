@@ -12,6 +12,7 @@ import torch
 from ase.atoms import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 from ase.calculators.mixing import SumCalculator
+from scipy.sparse import csr_matrix
 
 import sevenn._keys as KEY
 import sevenn.util as util
@@ -31,11 +32,24 @@ _OUTPUT_KEYS = (
 )
 
 
+def _edge_order(edge_index, num_atoms: int) -> torch.Tensor:
+    """Stable order of the edges by destination, then source."""
+    dst, src = edge_index.numpy()
+    if dst.size > 10000 and np.all(dst[1:] >= dst[:-1]):
+        # two counting sorts: faster than argsort on large graphs
+        start = np.searchsorted(dst, np.arange(num_atoms + 1))
+        rows = csr_matrix(
+            (np.arange(dst.size), src, start), shape=(num_atoms, num_atoms)
+        )
+        return torch.from_numpy(rows.tocsc().tocsr().data)
+    return torch.argsort(edge_index[0] * num_atoms + edge_index[1], stable=True)
+
+
 def _sort_edges(data):
     """Stably sort by destination and source to recognize unchanged topology."""
     ei = data[KEY.EDGE_IDX]
     num_atoms = len(data[KEY.ATOMIC_NUMBERS])
-    order = torch.argsort(ei[0] * num_atoms + ei[1], stable=True)
+    order = _edge_order(ei, num_atoms)
     # index_select: CPU advanced indexing costs ~0.5 ms at 3k edges
     data[KEY.EDGE_IDX] = ei.index_select(1, order)
     data[KEY.EDGE_VEC] = data[KEY.EDGE_VEC].index_select(0, order)
@@ -227,7 +241,8 @@ class SevenNetCalculator(Calculator):
             Use fused kernels for supported LunaTP checkpoints on CUDA.
             Enabled by default for those checkpoints.
         cuda_graph: bool | None, default=None
-            Replay compatible CUDA calls by default. Set False to run eagerly.
+            Set True to replay compatible CUDA calls. This helps small
+            structures and can slow large ones down.
         radial_table: bool | None, default=None
             Use Hermite interpolation by default for compatible checkpoints.
         radial_knots: int | None, default=None

@@ -163,7 +163,9 @@ ASE, LAMMPS ML-IAP, TorchSim and ALCHEMI share these defaults:
 
 - Radial interpolation for compatible models built from a checkpoint.
 - Fused kernels for LunaTP checkpoints on CUDA.
-- CUDA Graph replay in ASE and single-rank ML-IAP, except with FlashTP.
+
+CUDA Graph replay in ASE and single-rank LAMMPS is off by default, see
+[ASE](./ase_calculator.md) and [ML-IAP](./lammps_mliap.md).
 
 On CUDA, a radial table outside the fused kernels uses a CuPy kernel when
 CuPy is installed.

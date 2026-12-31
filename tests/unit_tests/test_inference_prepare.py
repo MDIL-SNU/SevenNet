@@ -338,14 +338,15 @@ def test_mliap_precompile_covers_a_run(tmp_path, ranks, monkeypatch):
     three_species = atoms[atoms.numbers != 1]
 
     ranks(1)
+    options = {'use_lunatp': True, 'use_cuda_graph': True}
     with kernels.collect(defer=False) as built:
-        _wrapper(path, use_lunatp=True).precompile(species_widths=(3, 4))
+        _wrapper(path, **options).precompile(species_widths=(3, 4))
     assert not built.missing()
     assert 'sevenn_mliap_prep' in {plan.spec.name for plan in built}
 
     for count in (1, 2):
         ranks(count)
-        model = _wrapper(path, use_lunatp=True)
+        model = _wrapper(path, **options)
         with kernels.collect(defer=False) as used:
             for structure in (three_species, moved(three_species, 2), atoms):
                 if count > 1:

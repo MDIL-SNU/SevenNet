@@ -319,7 +319,7 @@ void PairE3GNN::settings(int narg, char **arg) {
     error->all(FLERR, "Illegal pair_style command");
   }
   cuda_graph = E3GNNGraphStage::available() && device.is_cuda() &&
-      comm->nprocs == 1 && option != "disable_cuda_graph";
+      comm->nprocs == 1 && option == "cuda_graph";
   if (!cuda_graph) graph_stage.reset();
 }
 
@@ -393,8 +393,10 @@ void PairE3GNN::coeff(int narg, char **arg) {
       if (chem_vec[j].compare(arg[i]) == 0) {
         map[i - 2] = j;
         found_flag = true;
-        fprintf(lmp->logfile, "Chemical specie '%s' is assigned to type %d\n",
-                arg[i], i - 2);
+        if (lmp->logfile) {
+          fprintf(lmp->logfile, "Chemical specie '%s' is assigned to type %d\n",
+                  arg[i], i - 2);
+        }
         break;
       }
     }
