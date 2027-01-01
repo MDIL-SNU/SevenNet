@@ -30,6 +30,8 @@ Then install SevenNet via:
 
 For acceleration and LAMMPS integration, refer to the the installation guides below.
 
+For the fastest MD setup, see :doc:`user_guide/performance`.
+
 
 Contents
 ========

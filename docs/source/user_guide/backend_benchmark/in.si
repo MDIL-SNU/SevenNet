@@ -1,0 +1,29 @@
+# Diamond Si speed benchmark: 600 K NVT, 1 fs, 8 * size^3 atoms
+units           metal
+atom_style      atomic
+atom_modify     map yes
+boundary        p p p
+newton          on
+
+lattice         diamond 5.43
+region          box block 0 ${size} 0 ${size} 0 ${size}
+create_box      1 box
+create_atoms    1 box
+mass            1 28.085
+
+# Replace with your potential
+suffix          off
+pair_style      mliap/kk unified model.pt 0
+pair_coeff      * * Si
+suffix          on
+
+neighbor        2.0 bin
+neigh_modify    every 1 delay 0 check yes
+timestep        0.001
+velocity        all create 600.0 777 mom yes rot yes
+fix             1 all nvt temp 600.0 600.0 0.1
+
+thermo          100
+thermo_style    custom step temp pe spcpu
+run             ${warmup}    # not timed
+run             ${steps}     # timed
